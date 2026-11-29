@@ -46,6 +46,7 @@ import hu.gamestudio.app.studio.countChanged
 import hu.gamestudio.app.studio.formatLiteral
 import hu.gamestudio.app.studio.labelIndex
 import hu.gamestudio.app.studio.rowChanged
+import hu.gamestudio.app.studio.treeChangedCount
 import hu.gamestudio.app.studio.valueOf
 import java.math.BigDecimal
 import java.math.MathContext
@@ -79,6 +80,10 @@ private fun flatten(model: Model, edits: Map<String, Double>, groups: List<Group
 
 @Composable
 internal fun ElementPanel(model: Model, el: ElementDef, edits: Map<String, Double>, store: StudioStore) {
+    if (el.id == "trees") {
+        TreePanel(model, store)
+        return
+    }
     // Elsőre az első csoport nyitva (a Fák és a Kód elemnél nem: ott sok a csoport).
     var open by remember(el.id) { mutableStateOf<Set<String>>(if (el.id == "trees" || el.id == "code") emptySet<String>() else setOfNotNull(el.groups.firstOrNull()?.id)) }
     val items = remember(el.id, open, edits, model) {
@@ -254,9 +259,11 @@ internal fun ChangesPanel(graph: AppGraph) {
     val model by store.model.collectAsState()
     val repo by store.repo.collectAsState()
     val edits by store.edits.collectAsState()
+    val species by store.species.collectAsState()
     val busy by store.busy.collectAsState()
     val saveLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri -> if (uri != null) store.export(uri) }
     val m = model
+    val treeChanges = if (m != null) treeChangedCount(m.tree, species) else 0
     val labels = remember(m) { if (m != null) labelIndex(m) else emptyMap<String, String>() }
     val changed = remember(edits, m) {
         if (m == null) emptyList<Literal>()
@@ -266,10 +273,10 @@ internal fun ChangesPanel(graph: AppGraph) {
         item(key = "head") {
             Column {
                 Text("Változások", color = Palette.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                Text(if (changed.isEmpty()) "Még nincs módosított érték." else "${changed.size} módosított érték", color = Palette.muted, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
+                Text(if (changed.isEmpty() && treeChanges == 0) "Még nincs módosított érték." else "${changed.size} módosított érték" + (if (treeChanges > 0) " · $treeChanges módosított fa-beállítás" else ""), color = Palette.muted, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
                 Row(Modifier.padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ActionButton("Módosított ZIP mentése", enabled = repo != null && busy == null, onClick = { saveLauncher.launch("${repo?.name ?: "repo"}-studio.zip") })
-                    if (changed.isNotEmpty()) ActionButton("Mind vissza", outline = true, onClick = { store.revertAll() })
+                    if (changed.isNotEmpty() || treeChanges > 0) ActionButton("Mind vissza", outline = true, onClick = { store.revertAll() })
                 }
             }
         }

@@ -10,10 +10,11 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * A stúdió állapota: a betöltött repó, a belőle épített modell és a szerkesztések.
+ * A stúdió állapota: a betöltött repó, a belőle épített modell, a szerkesztések és a fa-szerkesztő értékei.
  * A repó ZIP-je és a szerkesztések az app saját mappájában maradnak, újraindítás után folytatódik a munka.
  */
 class StudioStore(private val app: Application, private val scope: CoroutineScope) {
@@ -23,6 +24,12 @@ class StudioStore(private val app: Application, private val scope: CoroutineScop
     val repo = MutableStateFlow<RepoData?>(null)
     val model = MutableStateFlow<Model?>(null)
     val edits = MutableStateFlow<Map<String, Double>>(emptyMap())
+
+    /** A fa-szerkesztő értékei fajonként (a Meshes.kt TREE_* tömbjei), az aktív faj és az alak (0…15). */
+    val species = MutableStateFlow(initialSpecies())
+    val activeSpecies = MutableStateFlow(0)
+    val shape = MutableStateFlow(0)
+    val lodResults = MutableStateFlow<List<Pair<Int, LodResult>>>(emptyList())
 
     private val repoFile = File(app.filesDir, "repo.zip")
     private val stateFile = File(app.filesDir, "state.json")
@@ -42,16 +49,27 @@ class StudioStore(private val app: Application, private val scope: CoroutineScop
                 val data = repoFile.inputStream().buffered().use { parseRepoZip(it, name, repoFile.length()) }
                 val m = buildModel(data.texts)
                 val saved = HashMap<String, Double>()
-                val obj = meta?.optJSONObject("edits")
-                if (meta != null && obj != null && meta.optLong("size") == data.size) {
-                    for (k in obj.keys()) if (m.lits.containsKey(k)) saved[k] = obj.getDouble(k)
-                }
+                val same = meta != null && meta.optLong("size") == data.size
+                val obj = if (same) meta?.optJSONObject("edits") else null
+                if (obj != null) for (k in obj.keys()) if (m.lits.containsKey(k)) saved[k] = obj.getDouble(k)
+                species.value = restoreSpecies(m, if (same) meta?.optJSONArray("species") else null)
+                activeSpecies.value = if (same) (meta?.optInt("active") ?: 0).coerceIn(0, m.tree.count - 1) else 0
+                shape.value = if (same) (meta?.optInt("shape") ?: 0).coerceIn(0, 15) else 0
                 repo.value = data; model.value = m; edits.value = saved
             } catch (e: Throwable) {
                 error.value = "A mentett repó nem tölthető be: ${e.message}"
             } finally { busy.value = null }
         }
     }
+
+    private fun restoreSpecies(m: Model, saved: JSONArray?): List<TreeParams> =
+        List(4) { i ->
+            val base = m.tree.species[i]
+            val o = saved?.optJSONObject(i) ?: return@List base
+            val map = HashMap<String, Double>()
+            for (k in o.keys()) map[k] = o.optDouble(k, Double.NaN)
+            clampParams(map, base)
+        }
 
     /** Új repó megnyitása a rendszer fájlválasztójából kapott címről. */
     fun openRepo(uri: Uri) {
@@ -63,6 +81,7 @@ class StudioStore(private val app: Application, private val scope: CoroutineScop
                 val data = repoFile.inputStream().buffered().use { parseRepoZip(it, name.removeSuffix(".zip"), repoFile.length()) }
                 busy.value = "Számok keresése…"
                 val m = buildModel(data.texts)
+                species.value = m.tree.species; activeSpecies.value = 0; shape.value = 0; lodResults.value = emptyList()
                 repo.value = data; model.value = m; edits.value = emptyMap()
                 save()
                 notice.value = "${m.lits.size} szám a ${m.files.size} Kotlin fájlban."
@@ -94,13 +113,64 @@ class StudioStore(private val app: Application, private val scope: CoroutineScop
         save()
     }
 
-    fun revertAll() { edits.value = emptyMap(); save() }
+    fun revertAll() { edits.value = emptyMap(); resetTrees(); save() }
+
+    // ---- fa-szerkesztő
+
+    fun setParam(sp: Int, key: PK, value: Double) {
+        species.value = species.value.mapIndexed { i, p -> if (i == sp) p.with(key to value) else p }
+        save()
+    }
+
+    fun setActiveSpecies(sp: Int) { activeSpecies.value = sp; save() }
+
+    fun setShape(s: Int) { shape.value = ((s % 16) + 16) % 16; save() }
+
+    /** A fa értékeinek visszaállítása a repó értékeire (egy fajé, vagy mindegyiké). */
+    fun resetTrees(sp: Int? = null) {
+        val m = model.value ?: return
+        species.value = species.value.mapIndexed { i, p -> if (sp == null || sp == i) m.tree.species[i] else p }
+        lodResults.value = emptyList()
+        save()
+    }
+
+    /** Háromszög-csökkentés: a célhoz legközelebbi, a kinézetet legjobban őrző felbontás-beállítások keresése és alkalmazása. */
+    fun optimizeTrees(target: Double, onlyActive: Boolean) {
+        val m = model.value ?: return
+        val current = species.value
+        val list = if (onlyActive) listOf(activeSpecies.value) else (0 until m.tree.count).toList()
+        scope.launch(Dispatchers.Default) {
+            busy.value = "Háromszögek csökkentése…"
+            try {
+                val out = ArrayList<Pair<Int, LodResult>>()
+                var next = current
+                for (sp in list) {
+                    val r = reduceTree(m.tree.species[sp], current[sp], sp, LodOptions(target, m.tree.available, m.tree.soilBottom))
+                    next = next.mapIndexed { i, p -> if (i == sp) p.with(*r.knobs.map { (k, v) -> k to v }.toTypedArray()) else p }
+                    out.add(sp to r)
+                }
+                species.value = next
+                lodResults.value = out
+                save()
+            } catch (t: Throwable) {
+                error.value = "A csökkentés nem sikerült: ${t.message}"
+            } finally { busy.value = null }
+        }
+    }
+
+    /** A kézi szerkesztések és a fa-szerkesztő értékei együtt: ez kerül a kiírt kódba és a Változásokba. */
+    fun allEdits(): Map<String, Double> {
+        val m = model.value ?: return edits.value
+        val out = LinkedHashMap(edits.value)
+        out.putAll(treeEdits(m.tree, species.value, m.lits))
+        return out
+    }
 
     /** A módosított repó mentése ZIP-ként a rendszer fájlmentőjével kapott címre. */
     fun export(uri: Uri) {
         val r = repo.value ?: return
         val m = model.value ?: return
-        val e = edits.value
+        val e = allEdits()
         scope.launch(Dispatchers.Default) {
             busy.value = "ZIP írása…"
             try {
@@ -118,11 +188,22 @@ class StudioStore(private val app: Application, private val scope: CoroutineScop
         saveJob?.cancel()
         val r = repo.value ?: return
         val snapshot = edits.value
+        val sp = species.value
+        val active = activeSpecies.value
+        val sh = shape.value
         saveJob = scope.launch(Dispatchers.IO) {
             delay(300)
             val obj = JSONObject()
             for ((k, v) in snapshot) obj.put(k, v)
-            runCatching { stateFile.writeText(JSONObject().put("name", r.name).put("size", r.size).put("edits", obj).toString()) }
+            val arr = JSONArray()
+            for (p in sp) {
+                val o = JSONObject()
+                for (k in PK.entries) o.put(k.name, p[k])
+                arr.put(o)
+            }
+            runCatching {
+                stateFile.writeText(JSONObject().put("name", r.name).put("size", r.size).put("edits", obj).put("species", arr).put("active", active).put("shape", sh).toString())
+            }
         }
     }
 }

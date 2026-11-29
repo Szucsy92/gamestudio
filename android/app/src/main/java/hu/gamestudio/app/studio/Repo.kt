@@ -10,7 +10,14 @@ import java.util.zip.ZipOutputStream
 const val STUDIO_DIR = "GameStudio"
 
 /** A betöltött alap-repó: csak a Kotlin források szövege él a memóriában, a többi fájl a ZIP-ben marad. */
-class RepoData(val name: String, val root: String, val texts: Map<String, String>, val size: Long)
+class RepoData(
+    val name: String,
+    val root: String,
+    val texts: Map<String, String>,
+    val size: Long,
+    /** Azok a fájlok, amelyek kódját a stúdió betöltéskor frissítette (a Meshes.kt fa-szakasza új tömböket kapott). */
+    val upgraded: Set<String> = emptySet(),
+)
 
 private fun skipEntry(name: String): Boolean =
     name.startsWith("__MACOSX/") || Regex("(^|/)\\.git/").containsMatchIn(name) || name.startsWith("$STUDIO_DIR/") || Regex("(^|/)\\.DS_Store$").containsMatchIn(name)
@@ -39,7 +46,15 @@ fun parseRepoZip(input: InputStream, name: String, size: Long): RepoData {
     val texts = LinkedHashMap<String, String>()
     for ((n, bytes) in raw) texts[if (root.isNotEmpty()) n.substring(root.length + 1) else n] = String(bytes, Charsets.UTF_8)
     if (texts.isEmpty()) throw IllegalArgumentException("Ebben a ZIP-ben nincs Kotlin forrásfájl (.kt).")
-    return RepoData(name, root, texts, size)
+    // Egy régebbi fa-szakasz megkapja a háromszögszám állításához szükséges tömböket (az alapértékek az eredeti viselkedést adják).
+    val upgraded = LinkedHashSet<String>()
+    for (path in texts.keys.toList()) {
+        if (!path.endsWith("/Meshes.kt")) continue
+        val up = upgradeTreeKotlin(texts.getValue(path)) ?: continue
+        texts[path] = up
+        upgraded.add(path)
+    }
+    return RepoData(name, root, texts, size, upgraded)
 }
 
 /** A változások leírása a ZIP-be kerülő CHANGES.md-hez. */
@@ -47,6 +62,7 @@ fun changesMarkdown(repo: RepoData, model: Model, edits: Map<String, Double>): S
     val labels = labelIndex(model)
     val sb = StringBuilder()
     sb.append("# GameStudio – módosítások\n\nAlap: **").append(repo.name).append("**\n\n")
+    if (repo.upgraded.isNotEmpty()) sb.append("A betöltéskor a fa-kód frissült (").append(repo.upgraded.joinToString(", ")).append("): új tömbök a háromszögszám állításához (TREE_MIN_SIDES, TREE_FLARE_ROWS), az alapértékek az eredeti viselkedést adják.\n\n")
     var n = 0
     for (f in model.files.values) {
         val rows = f.byStart.values.filter { l -> edits[l.id]?.let { kotlin.math.abs(it - l.value) > 1e-12 } == true }
@@ -70,7 +86,7 @@ fun writePatchedZip(original: () -> InputStream, repo: RepoData, model: Model, e
     for (f in model.files.values) {
         val lits = f.byStart.values.toList()
         val text = patchSource(f.src, lits, edits)
-        if (text != f.src) patched[(if (repo.root.isNotEmpty()) repo.root + "/" else "") + f.path] = text.toByteArray(Charsets.UTF_8)
+        if (text != f.src || f.path in repo.upgraded) patched[(if (repo.root.isNotEmpty()) repo.root + "/" else "") + f.path] = text.toByteArray(Charsets.UTF_8)
     }
     ZipOutputStream(out).use { zout ->
         ZipInputStream(original()).use { zin ->

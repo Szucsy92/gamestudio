@@ -15,7 +15,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * A natív motor-port ellenőrzése: a TS motor (src/studio) kimenete a src/kotlin mintafájlokon (golden/*.tsv,
+ * A natív motor-port ellenőrzése: a TS motor (src/studio) kimenete a src/kotlin mintafájlokon (a golden mappa .tsv fájljai,
  * generálja: android/tools/gen-golden.ts) és a Kotlin port kimenete egyezik-e.
  */
 class StudioGoldenTest {

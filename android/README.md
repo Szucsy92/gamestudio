@@ -39,23 +39,29 @@ A `versionCode` a futás sorszáma (+ az opcionális `VERSION_CODE_OFFSET` vált
 
 ## Állapot
 
-Ezt a kódot **nem fordítottam le** (nem volt Android SDK / Kotlin-fordító a környezetben); az első CI-futásnál számíts apró hibákra (import, API-név): a hiba a `tests` vagy az `android` lépés naplójában lesz.
+**3D nézet:** OpenGL ES 2 felület (`ui/SceneView.kt`), teljes képernyős, a rendszersávok alatt is. Egy ujj forgat, csíptetés közelít; a fa a munkaasztal fölötti szabad részre kerül. Most a fák jelenete van meg (a *Fák* elem); a többi elem (kapuk, fekete lyuk, power-up) jelenete a következő lépés.
 
-Átvitt motor (a TS `src/studio` portja, `android/app/src/main/java/hu/gamestudio/app/studio/`):
+**Fa-szerkesztő** (*Fák*): faj- és alakválasztó, háromszögszám (átlag / fa az eredetihez képest), a Meshes.kt TREE_* értékei csoportonként csúszkákkal, és a **Háromszögek csökkentése**: cél-csúszka (25–100%) és gomb fajonként vagy mind a négy fajra. A kereső az oldalszám, körbeosztás, törzstő-sorok és ágak-gyűrűi kombinációi közül azt választja, ami eléri a célt és a legközelebb marad az eredeti fához (távolság a valódi hálón, cm-ben kiírva). Egy régebbi `Meshes.kt` betöltéskor megkapja a `TREE_MIN_SIDES` és `TREE_FLARE_ROWS` tömböt (az alapérték az eredeti viselkedés); ez a kiírt ZIP-ben is benne van.
+
+Átvitt motor (a TS portja, `android/app/src/main/java/hu/gamestudio/app/studio/`):
 
 | Kotlin | TS forrás | Tartalom |
 |---|---|---|
-| `Scan.kt` | `scan.ts` | számkereső (Kotlin + GLSL), kiírás, visszaírás, csúszkatartomány, megjegyzések |
-| `Catalog.kt`, `StudioData.kt` | `catalog.ts`, `curated.ts` | elemek → csoportok → sorok, kurált magyar sorok, kódnevek |
-| `Repo.kt`, `StudioStore.kt` | `repo.ts` | ZIP olvasás/írás, állapot, mentés |
+| `Scan.kt` | `studio/scan.ts` | számkereső (Kotlin + GLSL), kiírás, visszaírás, csúszkatartomány, megjegyzések |
+| `Catalog.kt`, `StudioData.kt` | `studio/catalog.ts`, `curated.ts` | elemek → csoportok → sorok, kurált magyar sorok, kódnevek |
+| `Repo.kt`, `StudioStore.kt` | `studio/repo.ts` | ZIP olvasás/írás, állapot, mentés |
+| `Tree.kt`, `TreeData.kt` | `tree/params.ts`, `catalog.ts` (treeBase), `kotlin.ts` (upgrade) | fa-paraméterek, a repó fa-szakasza, régi kód frissítése |
+| `TreeMesh.kt` | `tree/mesh.ts` | a fa hálója (pontosan a játék Kotlin kódja szerint) |
+| `Lod.kt` | `tree/lod.ts` | háromszög-optimalizáló |
 
-**Ellenőrzés:** `StudioGoldenTest` a TS motor kimenetét (`src/test/resources/golden/*.tsv`, a `src/kotlin` mintafájlokon) veti össze a Kotlin portéval: literálok, katalógus, kiírás és az átírt fájlok tartalma. Ha elbukik, az üzenet az első eltéréseket mutatja. Az adatok újragenerálása: `tsx --tsconfig tsconfig.json android/tools/gen-golden.ts` (és `gen-studio-data.ts` a `StudioData.kt`-hez), ha a TS motor szándékosan változik.
+**Ellenőrzés:** a `StudioGoldenTest` és a `TreeGoldenTest` a TS motor kimenetét (`src/test/resources/golden/`) veti össze a Kotlin portéval: literálok, katalógus, kiírás és átírt fájlok, a fa-háló (darabszámok és összegek 38 esetre), az optimalizáló eredménye és a régi kód frissítése. Ha elbukik, az üzenet az első eltéréseket mutatja. Az adatok újragenerálása, ha a TS motor szándékosan változik: `tsx --tsconfig tsconfig.json android/tools/gen-golden.ts` (és `gen-studio-data.ts` a `StudioData.kt`/`TreeData.kt`-hoz).
+
+Ezt a kódot **nem fordítottam le** (nem volt Android SDK / Kotlin-fordító); az első CI-futásnál számíts apró hibákra: a hiba a `tests` vagy az `android` lépés naplójában lesz.
 
 **Még nincs átvive** (ebben a sorrendben):
 
-1. Fa-háló és Kotlin-generátor (`src/tree/*`): a fa-szerkesztő, a háromszög-optimalizáló
-2. 3D nézet (OpenGL ES) és a jelenetek (`src/studio/scene.ts`): a nézet most üres rács
-3. Elemző és törlőmotor (`src/studio/code/*`, `removals.ts`), törlő gombok és visszavonás
-4. Keresés, patch-import, a további TS funkciók
+1. A többi elem jelenete (kapuk, fekete lyuk, power-up, világ), `src/studio/scene.ts`, `look.ts`
+2. Elemző és törlőmotor (`src/studio/code/*`, `removals.ts`), törlő gombok és visszavonás
+3. Keresés, patch-import, a további TS funkciók
 
 A web változat addig a referencia marad; ha a natív változat eléri a paritást, a `src/` törölhető.

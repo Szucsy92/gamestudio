@@ -1,0 +1,19 @@
+object Geo {
+    private val TREE_RADIAL = intArrayOf(3, 3, 3, 3)                                 // Körbeosztás
+    private val TREE_FLARE_TOP = doubleArrayOf(5.0, 5.0, 5.0, 5.0)                   // Sűrű gyűrűk magassága
+    private val TREE_MIN_SIDES = intArrayOf(12, 12, 12, 12)                            // Legkevesebb oldal
+    private val TREE_FLARE_ROWS = intArrayOf(12, 12, 12, 12)                           // Törzstő sorai
+    fun treeBody(sp: Int) {
+        val n = if (shadow) 2 * ridges else if (lifelike) maxOf(TREE_MIN_SIDES[sp], TREE_RADIAL[sp] * ridges) else maxOf(TREE_MIN_SIDES[sp], 2 * ridges)
+        if (!shadow) {
+            // TREE_FLARE_ROWS of the 12 flare rows stay, spread evenly (the lowest and the highest always).
+            val flareRows = TREE_FLARE_ROWS[sp].coerceIn(3, 12)
+            val keep = BooleanArray(12)
+            for (i in 0 until flareRows) keep[(i * 22 + (flareRows - 1)) / (2 * (flareRows - 1))] = true
+            for ((fi, y) in doubleArrayOf(.5, .8, 1.1, 1.25, 1.45, 1.7, 2.05, 2.45, 2.95, 3.55, 4.2, 5.0).withIndex()) {
+                if (!keep[fi]) continue
+                val v = .5 + (y - .5) * (flareTop - .5) / 4.5
+            }
+        }
+    }
+}

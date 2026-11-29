@@ -65,10 +65,12 @@ class Model(
     val lits: Map<String, Literal>,
     val elements: List<ElementDef>,
     val curated: Map<String, List<String>>,
-    /** A repó fa-szakasza hangolható-e (vannak TREE_* tömbjei). */
-    val treeFound: Boolean,
+    /** A repó fa-szakasza: melyik TREE_* tömbök vannak meg, és mik az értékeik. */
+    val tree: TreeBase,
     val dynamic: Boolean,
-)
+) {
+    val treeFound: Boolean get() = tree.found
+}
 
 val ELEMENTS: List<ElementDef> = listOf(
     ElementDef("trees", "Fák", "Fák", "tree", emptyList(), null, null),
@@ -238,7 +240,8 @@ fun buildModel(texts: Map<String, String>): Model {
         if (a >= 0 && b > a) intArrayOf(a, b) else null
     }
     fun inTree(l: Literal) = region != null && meshes!!.path == l.file && l.start >= region[0] && l.start < region[1]
-    val treeFound = meshes != null && TREE_ARRAYS.any { (meshes.byDecl[it]?.isNotEmpty()) == true }
+    val tree = treeBaseFrom(files)
+    val treeFound = tree.found
 
     // 1. Dinamikus vizuális objektumok felfedezése a repó szakaszaiból.
     class Sec(val file: String, val lits: MutableList<Literal>)
@@ -350,7 +353,7 @@ fun buildModel(texts: Map<String, String>): Model {
         val list = (groups[e.id]?.values?.toList() ?: emptyList()).sortedByDescending { if (it.id.startsWith("cur:")) 1 else 0 }
         if (list.isNotEmpty() || !isDynamic) elements.add(e.copy(groups = list))
     }
-    return Model(files, texts.filterKeys { it.endsWith(".kt") }, lits, elements, curated, treeFound, isDynamic)
+    return Model(files, texts.filterKeys { it.endsWith(".kt") }, lits, elements, curated, tree, isDynamic)
 }
 
 fun valueOf(model: Model, edits: Map<String, Double>, id: String): Double = edits[id] ?: model.lits[id]?.value ?: 0.0

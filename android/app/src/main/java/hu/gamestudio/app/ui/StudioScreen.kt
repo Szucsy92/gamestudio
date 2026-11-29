@@ -35,6 +35,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -45,6 +46,7 @@ import hu.gamestudio.app.AppGraph
 import hu.gamestudio.app.UpdateCheck
 import hu.gamestudio.app.UpdateStatus
 import hu.gamestudio.app.domain.AppRelease
+import hu.gamestudio.app.studio.treeChangedCount
 
 /**
  * Egyetlen, teljes képernyős felület: a 3D nézet helye kitölti a képernyőt (a rendszersávok alatt is), minden vezérlő az
@@ -55,10 +57,14 @@ fun StudioScreen(graph: AppGraph) {
     val store = graph.studio
     val repo by store.repo.collectAsState()
     val model by store.model.collectAsState()
+    val species by store.species.collectAsState()
+    val active by store.activeSpecies.collectAsState()
+    val shape by store.shape.collectAsState()
     val busy by store.busy.collectAsState()
     val error by store.error.collectAsState()
     val notice by store.notice.collectAsState()
     var open by remember { mutableStateOf<String?>(null) }
+    var benchH by remember { mutableStateOf(0) }
     val avail by graph.availableUpdate.collectAsState()
     val dismissed by graph.updateDismissed.collectAsState()
     val status by graph.updateStatus.collectAsState()
@@ -70,7 +76,12 @@ fun StudioScreen(graph: AppGraph) {
     BackHandler(enabled = open != null) { open = null }
 
     Box(Modifier.fillMaxSize().background(Palette.bg)) {
-        Viewport(Modifier.fillMaxSize())
+        val tree = model?.tree
+        if (tree != null && tree.found) {
+            SceneView(species[active], active, shape, tree.soilBottom, benchH, Modifier.fillMaxSize())
+        } else {
+            Viewport(Modifier.fillMaxSize())
+        }
         Column(Modifier.align(Alignment.TopStart).statusBarsPadding().padding(16.dp)) {
             Text("GameStudio", color = Palette.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
             Text(
@@ -81,7 +92,7 @@ fun StudioScreen(graph: AppGraph) {
             error?.let { Text(it, color = Palette.danger, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp).clickable { store.clearMessages() }) }
             notice?.let { Text(it, color = Palette.text, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp).clickable { store.clearMessages() }) }
         }
-        Workbench(open, { open = if (open == it) null else it }, graph, Modifier.align(Alignment.BottomCenter))
+        Workbench(open, { open = if (open == it) null else it }, graph, Modifier.align(Alignment.BottomCenter).onSizeChanged { benchH = it.height })
         val release = avail
         if (release != null && !dismissed) {
             UpdateDialog(release, status, percent, onLater = { graph.dismissUpdate() }, onDownload = { graph.startUpdate() })
@@ -89,7 +100,7 @@ fun StudioScreen(graph: AppGraph) {
     }
 }
 
-/** A 3D nézet helye: a teljes képernyőt kitölti; a jelenet átvitele a következő lépés (lásd android/README.md). */
+/** Üres nézet (rács), amíg nincs betöltött repó vagy nincs benne megjeleníthető jelenet. */
 @Composable
 private fun Viewport(modifier: Modifier) {
     Canvas(modifier) {
@@ -107,6 +118,7 @@ private fun Workbench(open: String?, onSelect: (String) -> Unit, graph: AppGraph
     val store = graph.studio
     val model by store.model.collectAsState()
     val edits by store.edits.collectAsState()
+    val species by store.species.collectAsState()
     val shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
     val maxH = (LocalConfiguration.current.screenHeightDp * 0.55f).dp
     Column(modifier.fillMaxWidth().clip(shape).background(Palette.panel).border(1.dp, Palette.border, shape).navigationBarsPadding()) {
@@ -129,7 +141,7 @@ private fun Workbench(open: String?, onSelect: (String) -> Unit, graph: AppGraph
                 DockChip(el.short, selected = open == "el:${el.id}", onClick = { onSelect("el:${el.id}") })
             }
             if (model != null) {
-                val n = edits.size
+                val n = edits.size + treeChangedCount(model!!.tree, species)
                 DockChip(if (n > 0) "Változások $n" else "Változások", selected = open == "changes", onClick = { onSelect("changes") })
             }
             DockChip("Frissítés", selected = open == "update", onClick = { onSelect("update") })
