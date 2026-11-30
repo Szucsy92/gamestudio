@@ -39,7 +39,8 @@ private val VAL_RE = Regex("(?:(?:private|internal|public)\\s+)?(?:const\\s+)?va
 private val FUN_RE = Regex("fun\\s+(\\w+)\\s*\\(([^)]*)\\)\\s*(?::\\s*String\\s*)?(=|\\{)")
 private val VAL_DECL_RE = Regex("\\bval\\s+\\w+")
 private val CALL_RE = Regex("^(\\w+)\\((\\w+)\\)$")
-private val INTERP_RE = Regex("""\$\{([^}]*)}|\$(\w+)""")
+// A záró kapcsos zárójel escape-elve: az Android (ICU) regex-motorja a magányos `}`-t elutasítja (a JVM nem), ez okozta az induláskori összeomlást.
+private val INTERP_RE = Regex("""\$\{([^}]*)\}|\$(\w+)""")
 
 /** A függvény paramétereinek alapértéke az előnézethez: szám 3 / 1.0, szöveg üres. */
 private fun paramDefaults(list: String): Map<String, String> {
