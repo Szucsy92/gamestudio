@@ -1,5 +1,6 @@
 package hu.gamestudio.app.ui
 
+import hu.gamestudio.app.CrashLog
 import android.content.Context
 import android.opengl.GLES20
 import android.opengl.GLSurfaceView
@@ -151,7 +152,15 @@ private class ShaderRenderer(val report: (ShaderStatus) -> Unit) : GLSurfaceView
         width = max(w, 1); height = max(h, 1)
     }
 
+    @Volatile private var uniformErr = false
+    @Volatile private var drawFailed = false
+
     override fun onDrawFrame(gl: GL10?) {
+        if (drawFailed) return
+        try { draw() } catch (t: Throwable) { drawFailed = true; CrashLog.record("shader rajzolás", t) }
+    }
+
+    private fun draw() {
         val w = want
         val now = SystemClock.uptimeMillis()
         if (w != null && !same(w, built)) {
@@ -183,8 +192,8 @@ private class ShaderRenderer(val report: (ShaderStatus) -> Unit) : GLSurfaceView
 
         val sec = (now - t0) / 1000.0
         val unit = intArrayOf(0)
-        for (u in uniforms) setUniform(u, sec, unit)
-        for (a in attribs) setAttrib(a)
+        for (u in uniforms) try { setUniform(u, sec, unit) } catch (t: Throwable) { if (!uniformErr) { uniformErr = true; CrashLog.record("shader uniform ${u.name}", t) } }
+        for (a in attribs) try { setAttrib(a) } catch (t: Throwable) { if (!uniformErr) { uniformErr = true; CrashLog.record("shader attribútum ${a.name}", t) } }
 
         if (screenMode) GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
         else GLES20.glDrawElements(GLES20.GL_TRIANGLES, sphereCount, GLES20.GL_UNSIGNED_SHORT, sphereIdx)
@@ -286,7 +295,7 @@ private class ShaderRenderer(val report: (ShaderStatus) -> Unit) : GLSurfaceView
                     n == "tanaspect" -> floatArrayOf(tanHalf * aspect, tanHalf)
                     else -> uniformDefault(u.base) ?: zeros(2)
                 }
-                GLES20.glUniform2f(u.loc, v[0], v[1])
+                GLES20.glUniform2f(u.loc, v.getOrElse(0) { 0f }, v.getOrElse(1) { 0f })
             }
             GLES20.GL_FLOAT_VEC3 -> {
                 if (u.size > 1) { GLES20.glUniform3fv(u.loc, u.size, zeros(u.size * 3), 0); return }
@@ -297,7 +306,7 @@ private class ShaderRenderer(val report: (ShaderStatus) -> Unit) : GLSurfaceView
                     "fwd", "forward" -> floatArrayOf(-view[2], -view[6], -view[10])
                     else -> uniformDefault(u.base) ?: floatArrayOf(0.5f, 0.5f, 0.5f)
                 }
-                GLES20.glUniform3f(u.loc, v[0], v[1], v[2])
+                GLES20.glUniform3f(u.loc, v.getOrElse(0) { 0f }, v.getOrElse(1) { 0f }, v.getOrElse(2) { 0f })
             }
             GLES20.GL_FLOAT_VEC4 -> {
                 if (u.size > 1) { GLES20.glUniform4fv(u.loc, u.size, zeros(u.size * 4), 0); return }
