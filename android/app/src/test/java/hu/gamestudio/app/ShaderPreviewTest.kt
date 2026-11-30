@@ -12,12 +12,13 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ShaderPreviewTest {
+    // A beágyazott részletben kell GLSL-jel (vec2): a számkereső csak az ilyen szövegeket tekinti shadernek, mint a valódi repóban.
     // A ''' jelek a nyers szöveg határolói, a @@ a Kotlin-sablon jele (hogy a teszt forrása ne zavarja össze magát).
     private val repo = """
 package x.gl
 object Shaders {
     private const val WOBBLE = '''
-float wob(float t) { return sin(t * 2.5) * 0.4; }
+float wob(float t) { vec2 q = vec2(t, 0.0); return sin(q.x * 2.5) * 0.4; }
 '''
     val SKY_VS = '''#version 300 es
 out vec2 vP;
@@ -59,7 +60,7 @@ void main() { o = vec4(0.25); }
         val sky = progs.first { it.id == "SKY_FS" }
         assertEquals("SKY_VS", sky.vsName)
         // a beleszőtt részlet (WOBBLE) a helyén van, a sablonjel nem maradt benne
-        assertTrue(sky.fs.contains("sin(t * 2.5)"))
+        assertTrue(sky.fs.contains("sin(q.x * 2.5)"))
         assertFalse(sky.fs.contains("$"))
         assertTrue(sky.names.contains("WOBBLE"))
         // pár nélküli töredék-shader az általános teljes képernyős csúcs-shadert kapja
@@ -83,7 +84,7 @@ void main() { o = vec4(0.25); }
         val own = lits.first { it.raw == "0.75" }
         val edited = findShaders(model, mapOf(own.id to 0.9, wob.id to 4.0)).first { it.id == "SKY_FS" }
         assertTrue(edited.fs.contains("0.9 + wob"))
-        assertTrue(edited.fs.contains("sin(t * 4.0)"))
+        assertTrue(edited.fs.contains("sin(q.x * 4.0)"))
         assertFalse(edited.fs.contains("0.75"))
     }
 
