@@ -176,7 +176,7 @@ fun buildScene(kind: String, v: SceneValues): SceneSpec {
             val portal = v.color("portal", 0xa58cff)
             val rim = v.num(sec, "HOLE_RIM", .6)
             val holeR = rad - rim * tube
-            items.add(SceneItem(MESH_DISC, doubleArrayOf(0.0, .03, 0.0), doubleArrayOf(0.0, 0.0, 0.0), doubleArrayOf(holeR, 1.0, holeR), dim(portal, .25), .95f, MODE_LIT))
+            items.add(SceneItem(MESH_DISC, doubleArrayOf(0.0, .03, 0.0), doubleArrayOf(0.0, 0.0, 0.0), doubleArrayOf(holeR, 1.0, holeR), dim(portal, .25f), .95f, MODE_LIT))
             items.add(ring(0.0, tube, 0.0, PI / 2, rad, ratio, portal))
             val n = v.int(sec, "GLOW_COUNT", 22)
             val size = v.num(sec, "GLOW_SIZE", 3.2)
