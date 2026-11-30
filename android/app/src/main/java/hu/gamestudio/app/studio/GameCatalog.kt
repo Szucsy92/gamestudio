@@ -241,12 +241,18 @@ private fun paramLabel(p: String): String = PARAM_WORDS[p] ?: humanizeIdent(p).l
 
 private val MATH_FNS = setOf("sin", "cos", "tan", "pow", "sqrt", "min", "max", "abs", "coerceIn", "coerceAtLeast", "coerceAtMost", "floor", "ceil", "round", "hypot", "atan2", "exp", "smoothstep", "mix", "toFloat", "toDouble", "toInt")
 
+/** Csak a Simulation szakaszra érvényes nevek: máshol (pl. Visuals.GateRing.RADIUS) az általános név kell. */
+private val SIM_ONLY_LABELS = setOf("RADIUS", "CELL", "FOG_END")
+
+private fun labelOf(l: Literal, key: String): Pair<String, String?>? =
+    if (key in SIM_ONLY_LABELS && l.section != "Simulation") null else LABELS[key]
+
 private fun declLabel(l: Literal): Pair<String, String?> {
     val decl = l.decl!!
-    val lab = LABELS[decl] ?: LABELS[l.declBase ?: ""]
+    val lab = labelOf(l, decl) ?: labelOf(l, l.declBase ?: "")
     if (lab != null) {
         val base = l.declBase
-        val label = if (base != null && decl != base && LABELS[base] != null && LABELS[decl] == null) "${lab.first} (${decl.substring(base.length)})" else lab.first
+        val label = if (base != null && decl != base && labelOf(l, base) != null && labelOf(l, decl) == null) "${lab.first} (${decl.substring(base.length)})" else lab.first
         return Pair(label, lab.second)
     }
     return Pair(humanizeIdent(decl), null)
