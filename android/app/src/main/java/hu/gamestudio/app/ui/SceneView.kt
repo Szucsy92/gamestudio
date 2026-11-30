@@ -4,6 +4,7 @@ import android.content.Context
 import android.opengl.GLES20
 import android.opengl.GLSurfaceView
 import android.opengl.Matrix
+import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.ViewConfiguration
@@ -105,6 +106,9 @@ private class GlView(ctx: Context) : GLSurfaceView(ctx) {
         val first = renderer.spec == null
         val kindChanged = renderer.spec?.kind != spec.kind
         renderer.spec = spec
+        // mozgó elemnél folyamatosan rajzol (a felület elveszte után magától leáll), különben csak változáskor
+        val want = if (spec.animated) RENDERMODE_CONTINUOUSLY else RENDERMODE_WHEN_DIRTY
+        if (renderMode != want) renderMode = want
         if (renderer.sourceMesh !== m) {
             renderer.sourceMesh = m
             // a fa a talajszinttől (TREE_GROUND) épül: a talaj legyen y = 0
@@ -175,6 +179,7 @@ private class SceneRenderer : GLSurfaceView.Renderer {
     @Volatile var ty = 10f
     @Volatile var tz = 0f
 
+    private val t0 = SystemClock.uptimeMillis()
     private var width = 1
     private var height = 1
     private var program = 0
@@ -278,10 +283,12 @@ private class SceneRenderer : GLSurfaceView.Renderer {
         if (t != null) drawBuf(t, model, BARK, 1f, 3, 0f)
 
         if (s == null) return
+        val now = (SystemClock.uptimeMillis() - t0) / 1000.0
+        val items = if (s.animated) s.items.map { it.at(now) } else s.items
         // átlátszatlanok először, utána a áttetszők messzebbről közelebb
-        val opaque = s.items.filter { !it.additive && it.alpha >= 0.99f && it.mode != MODE_GLOW && it.mode != MODE_RING }
+        val opaque = items.filter { !it.additive && it.alpha >= 0.99f && it.mode != MODE_GLOW && it.mode != MODE_RING }
         for (it in opaque) drawItem(it, ex, ey, ez)
-        val translucent = s.items.filter { it !in opaque }.sortedByDescending { d2(it, ex, ey, ez) }
+        val translucent = items.filter { it !in opaque }.sortedByDescending { d2(it, ex, ey, ez) }
         GLES20.glEnable(GLES20.GL_BLEND)
         GLES20.glDepthMask(false)
         for (it in translucent) {

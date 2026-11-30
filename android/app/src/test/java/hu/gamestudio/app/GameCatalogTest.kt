@@ -1,7 +1,12 @@
 package hu.gamestudio.app
 
+import hu.gamestudio.app.studio.Anim
 import hu.gamestudio.app.studio.GameElement
+import hu.gamestudio.app.studio.MESH_SPHERE
+import hu.gamestudio.app.studio.MODE_LIT
 import hu.gamestudio.app.studio.Model
+import hu.gamestudio.app.studio.Orbit
+import hu.gamestudio.app.studio.SceneItem
 import hu.gamestudio.app.studio.SceneValues
 import hu.gamestudio.app.studio.buildGameCatalog
 import hu.gamestudio.app.studio.buildModel
@@ -120,5 +125,34 @@ class GameCatalogTest {
         assertEquals(4.5, before.scale[0], 1e-9)
         assertEquals(9.0, after.scale[0], 1e-9)
         assertNotNull(buildScene("orb", SceneValues(null, emptyMap())))
+    }
+
+    private fun item(anim: Anim?) = SceneItem(
+        MESH_SPHERE, doubleArrayOf(1.0, 2.0, 3.0), doubleArrayOf(0.0, 0.0, 0.0), doubleArrayOf(0.5, 0.5, 0.5),
+        floatArrayOf(1f, 1f, 1f), 1f, MODE_LIT, anim = anim,
+    )
+
+    @Test fun motionFollowsTheGameFormulas() {
+        // lebegés: y + sin(t · sebesség + fázis) · mérték
+        val bob = item(Anim(bobSpeed = 2.0, bobAmp = 0.3)).at(Math.PI / 4)
+        assertEquals(2.3, bob.pos[1], 1e-9)
+        assertEquals(1.0, bob.pos[0], 1e-9)
+        // pulzálás: a méret a mérték arányában változik
+        val pulse = item(Anim(pulseSpeed = 1.0, pulseAmp = 0.2)).at(Math.PI / 2)
+        assertEquals(0.6, pulse.scale[0], 1e-9)
+        // keringés a függőleges körön
+        val orbit = item(Anim(orbit = Orbit(0.0, 5.0, 0.0, 2.0, 0.0, 1.0))).at(Math.PI / 2)
+        assertEquals(0.0, orbit.pos[0], 1e-9)
+        assertEquals(7.0, orbit.pos[1], 1e-9)
+        // animáció nélkül az elem áll
+        val still = item(null)
+        assertTrue(still.at(12.0) === still)
+    }
+
+    @Test fun scenesStandStillWhenTheCodeHasNoMotionValues() {
+        for (kind in listOf("orb", "gate", "hole")) {
+            val spec = buildScene(kind, SceneValues(model, emptyMap()))
+            assertTrue("$kind: nincs mozgás-érték a kódban, a jelenet áll", !spec.animated)
+        }
     }
 }
