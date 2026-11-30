@@ -33,6 +33,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -60,6 +61,7 @@ import hu.gamestudio.app.UpdateStatus
 import hu.gamestudio.app.domain.AppRelease
 import hu.gamestudio.app.studio.GameElement
 import hu.gamestudio.app.studio.SceneValues
+import hu.gamestudio.app.studio.findShaders
 import hu.gamestudio.app.studio.buildScene
 import hu.gamestudio.app.studio.treeChangedCount
 
@@ -90,6 +92,13 @@ fun StudioScreen(graph: AppGraph) {
         val el = catalog?.firstOrNull { it.id == id }
         if (el != null) sceneKind = el.scene
     }
+    // Shader-előnézet: a repó shaderei a szerkesztésekkel; a Shader fülön a kiválasztott fut a 3D nézet helyén.
+    val shaders = remember(model, edits) { model?.let { findShaders(it, edits) } ?: emptyList() }
+    var shaderId by remember { mutableStateOf<String?>(null) }
+    val shaderOv = remember { mutableStateMapOf<String, Float>() }
+    var shaderStatus by remember { mutableStateOf<ShaderStatus?>(null) }
+    val shaderUi = ShaderUi(shaders, shaderId, { shaderId = it; shaderOv.clear(); shaderStatus = null }, shaderStatus, shaderOv)
+    LaunchedEffect(open, shaders) { if (open == "shader" && shaders.none { it.id == shaderId }) shaderId = shaders.firstOrNull()?.id }
     val avail by graph.availableUpdate.collectAsState()
     val dismissed by graph.updateDismissed.collectAsState()
     val status by graph.updateStatus.collectAsState()
@@ -103,7 +112,10 @@ fun StudioScreen(graph: AppGraph) {
     Box(Modifier.fillMaxSize().background(Palette.bg)) {
         val tree = model?.tree
         val spec = remember(sceneKind, model, edits) { buildScene(sceneKind, SceneValues(model, edits)) }
-        if (model != null) {
+        val shaderProg = if (open == "shader") shaders.firstOrNull { it.id == shaderId } else null
+        if (model != null && shaderProg != null) {
+            ShaderView(shaderProg, shaderOv.toMap(), onStatus = { shaderStatus = it }, onTap = { open = null }, modifier = Modifier.fillMaxSize())
+        } else if (model != null) {
             SceneView(spec, if (tree != null && tree.found) species[active] else null, active, shape, tree?.soilBottom ?: false, benchH, resetKey, Modifier.fillMaxSize(), onTap = { open = null })
         } else {
             Viewport(Modifier.fillMaxSize(), onTap = { open = null })
@@ -121,7 +133,7 @@ fun StudioScreen(graph: AppGraph) {
             error?.let { Text(it, color = Palette.danger, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp).clickable { store.clearMessages() }) }
             notice?.let { Text(it, color = Palette.text, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp).clickable { store.clearMessages() }) }
         }
-        Workbench(open, { open = if (open == it) null else it }, { open = null }, graph, catalog, Modifier.align(Alignment.BottomCenter).onSizeChanged { benchH = it.height })
+        Workbench(open, { open = if (open == it) null else it }, { open = null }, graph, catalog, shaderUi, Modifier.align(Alignment.BottomCenter).onSizeChanged { benchH = it.height })
         val release = avail
         if (release != null && !dismissed) {
             UpdateDialog(release, status, percent, onLater = { graph.dismissUpdate() }, onDownload = { graph.startUpdate() })
@@ -143,7 +155,7 @@ private fun Viewport(modifier: Modifier, onTap: () -> Unit) {
 }
 
 @Composable
-private fun Workbench(open: String?, onSelect: (String) -> Unit, onClose: () -> Unit, graph: AppGraph, catalog: List<GameElement>?, modifier: Modifier) {
+private fun Workbench(open: String?, onSelect: (String) -> Unit, onClose: () -> Unit, graph: AppGraph, catalog: List<GameElement>?, shaderUi: ShaderUi, modifier: Modifier) {
     val store = graph.studio
     val model by store.model.collectAsState()
     val edits by store.edits.collectAsState()
@@ -186,6 +198,9 @@ private fun Workbench(open: String?, onSelect: (String) -> Unit, onClose: () -> 
                     open == "repo" -> RepoPanel(graph)
                     open == "update" -> UpdatePanel(graph)
                     open == "changes" -> ChangesPanel(graph)
+                    open == "shader" -> {
+                        if (model != null) ShaderPanel(model!!, shaderUi, edits, store)
+                    }
                     open == "search" -> {
                         if (model != null && catalog != null) SearchPanel(model!!, catalog, edits, store)
                     }
@@ -206,6 +221,7 @@ private fun Workbench(open: String?, onSelect: (String) -> Unit, onClose: () -> 
                 val n = edits.size + treeChangedCount(model!!.tree, species)
                 DockChip(if (n > 0) "Változások $n" else "Változások", selected = open == "changes", onClick = { onSelect("changes") })
             }
+            if (shaderUi.programs.isNotEmpty()) DockChip("Shader", selected = open == "shader", onClick = { onSelect("shader") })
             DockChip("Frissítés", selected = open == "update", onClick = { onSelect("update") })
         }
     }
