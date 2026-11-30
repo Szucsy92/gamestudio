@@ -41,7 +41,7 @@ class Updater(private val ctx: Context) {
         if (!validApkUrl(url)) return@withContext InstallState.FAILED
         if (Build.VERSION.SDK_INT >= 26 && !ctx.packageManager.canRequestPackageInstalls()) {
             // Ismeretlen forrásból való telepítés engedélyezése: a rendszer beállításai nyílnak meg, utána újra a Letöltésre kell koppintani
-            ctx.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${ctx.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            runCatching { ctx.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${ctx.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
             return@withContext InstallState.NEEDS_PERMISSION
         }
         runCatching {
@@ -70,5 +70,5 @@ class Updater(private val ctx: Context) {
     }
 
     /** Tartalék: a böngésző veszi át a letöltést. */
-    fun openInBrowser(url: String) = ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    fun openInBrowser(url: String) { runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
 }

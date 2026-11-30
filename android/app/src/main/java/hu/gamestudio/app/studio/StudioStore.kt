@@ -35,6 +35,7 @@ class StudioStore(private val app: Application, private val scope: CoroutineScop
 
     private val repoFile = File(app.filesDir, "repo.zip")
     private val stateFile = File(app.filesDir, "state.json")
+    private val guardFile = File(app.filesDir, "restore.guard")
     private var saveJob: Job? = null
     private var started = false
 
@@ -43,6 +44,17 @@ class StudioStore(private val app: Application, private val scope: CoroutineScop
         if (started) return
         started = true
         if (!repoFile.exists()) return
+        // Ha az előző indításnál a repó betöltése után összeomlott az app, a mentett repót nem töltjük vissza magától (különben minden indításkor újra összeomlana).
+        if (guardFile.exists()) {
+            runCatching {
+                guardFile.delete()
+                repoFile.renameTo(File(app.filesDir, "repo.crashed.zip"))
+                stateFile.renameTo(File(app.filesDir, "state.crashed.json"))
+            }
+            error.value = "Az előző indításkor összeomlott az app a repó betöltése után, ezért a mentett repó nem töltődött be magától. Nyisd meg újra a Repó fülön."
+            return
+        }
+        runCatching { guardFile.writeText("1") }
         scope.launch(Dispatchers.Default) {
             busy.value = "Repó betöltése…"
             try {
@@ -87,6 +99,7 @@ class StudioStore(private val app: Application, private val scope: CoroutineScop
                 species.value = m.tree.species; activeSpecies.value = 0; shape.value = 0; lodResults.value = emptyList()
                 busy.value = "Elemek rendezése…"
                 catalog.value = buildGameCatalog(m)
+                runCatching { guardFile.writeText("1") }
                 repo.value = data; model.value = m; edits.value = emptyMap()
                 save()
                 notice.value = "${m.lits.size} szám a ${m.files.size} Kotlin fájlban."
@@ -187,6 +200,9 @@ class StudioStore(private val app: Application, private val scope: CoroutineScop
         }
     }
 
+    /** A betöltés utáni első másodpercek túlélve: a repó visszatöltése biztonságos. */
+    fun markStable() { runCatching { guardFile.delete() } }
+
     fun clearMessages() { error.value = null; notice.value = null }
 
     private fun save() {
@@ -199,11 +215,11 @@ class StudioStore(private val app: Application, private val scope: CoroutineScop
         saveJob = scope.launch(Dispatchers.IO) {
             delay(300)
             val obj = JSONObject()
-            for ((k, v) in snapshot) obj.put(k, v)
+            for ((k, v) in snapshot) if (v.isFinite()) obj.put(k, v)
             val arr = JSONArray()
             for (p in sp) {
                 val o = JSONObject()
-                for (k in PK.entries) o.put(k.name, p[k])
+                for (k in PK.entries) if (p[k].isFinite()) o.put(k.name, p[k])
                 arr.put(o)
             }
             runCatching {

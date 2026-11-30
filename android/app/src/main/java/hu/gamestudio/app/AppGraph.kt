@@ -7,6 +7,7 @@ import hu.gamestudio.app.domain.AppRelease
 import hu.gamestudio.app.domain.needsUpdate
 import hu.gamestudio.app.domain.validRepository
 import hu.gamestudio.app.studio.StudioStore
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -21,7 +22,7 @@ enum class UpdateCheck { IDLE, CHECKING, LATEST, ERROR }
  * Az új verzió felugró ablakban jelenik meg („Később” / „Letöltés”).
  */
 class AppGraph(app: Application) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main + CoroutineExceptionHandler { _, e -> CrashLog.record("háttérfeladat", e) })
     val updater = Updater(app)
     val studio = StudioStore(app, scope)
 

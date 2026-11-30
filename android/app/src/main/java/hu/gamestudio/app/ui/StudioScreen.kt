@@ -56,6 +56,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import hu.gamestudio.app.AppGraph
+import hu.gamestudio.app.CrashLog
+import kotlinx.coroutines.delay
+import hu.gamestudio.app.studio.ShaderProgram
 import hu.gamestudio.app.UpdateCheck
 import hu.gamestudio.app.UpdateStatus
 import hu.gamestudio.app.domain.AppRelease
@@ -93,7 +96,7 @@ fun StudioScreen(graph: AppGraph) {
         if (el != null) sceneKind = el.scene
     }
     // Shader-előnézet: a repó shaderei a szerkesztésekkel; a Shader fülön a kiválasztott fut a 3D nézet helyén.
-    val shaders = remember(model, edits) { model?.let { findShaders(it, edits) } ?: emptyList() }
+    val shaders: List<ShaderProgram> = remember(model, edits) { try { model?.let { findShaders(it, edits) } ?: emptyList<ShaderProgram>() } catch (t: Throwable) { CrashLog.record("shader-keresés", t); emptyList<ShaderProgram>() } }
     var shaderId by remember { mutableStateOf<String?>(null) }
     val shaderOv = remember { mutableStateMapOf<String, Float>() }
     var shaderStatus by remember { mutableStateOf<ShaderStatus?>(null) }
@@ -105,13 +108,16 @@ fun StudioScreen(graph: AppGraph) {
     val percent by graph.updatePercent.collectAsState()
 
     LaunchedEffect(Unit) { store.restore() }
+    LaunchedEffect(model) { if (model != null) { delay(4000); store.markStable() } }
+    val crash by CrashLog.live.collectAsState()
+    var prevCrash by remember { mutableStateOf(CrashLog.last()) }
     // Repó nélkül a fiók magától a „Repó” lapra nyílik: innen indul a munka.
     LaunchedEffect(repo, busy) { if (repo == null && busy == null && open == null) open = "repo" }
     BackHandler(enabled = open != null) { open = null }
 
     Box(Modifier.fillMaxSize().background(Palette.bg)) {
         val tree = model?.tree
-        val spec = remember(sceneKind, model, edits) { buildScene(sceneKind, SceneValues(model, edits)) }
+        val spec = remember(sceneKind, model, edits) { try { buildScene(sceneKind, SceneValues(model, edits)) } catch (t: Throwable) { CrashLog.record("jelenet", t); buildScene("tree", SceneValues(null, emptyMap())) } }
         val shaderProg = if (open == "shader") shaders.firstOrNull { it.id == shaderId } else null
         if (model != null && shaderProg != null) {
             ShaderView(shaderProg, shaderOv.toMap(), onStatus = { shaderStatus = it }, onTap = { open = null }, modifier = Modifier.fillMaxSize())
@@ -130,6 +136,8 @@ fun StudioScreen(graph: AppGraph) {
                 color = Palette.muted, fontSize = 12.sp,
             )
             busy?.let { Text(it, color = Palette.accent, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp)) }
+            crash?.let { Text("Hiba: $it", color = Palette.danger, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp).clickable { CrashLog.live.value = null }) }
+            prevCrash?.let { Text("Előző összeomlás:\n${it.take(700)}", color = Palette.danger, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp).clickable { CrashLog.clear(); prevCrash = null }) }
             error?.let { Text(it, color = Palette.danger, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp).clickable { store.clearMessages() }) }
             notice?.let { Text(it, color = Palette.text, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp).clickable { store.clearMessages() }) }
         }

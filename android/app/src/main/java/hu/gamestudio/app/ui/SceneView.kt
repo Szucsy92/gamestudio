@@ -13,6 +13,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
+import hu.gamestudio.app.CrashLog
 import hu.gamestudio.app.studio.BuildOptions
 import hu.gamestudio.app.studio.MAX_VERTICES
 import hu.gamestudio.app.studio.MESH_DISC
@@ -49,7 +50,9 @@ import kotlinx.coroutines.withContext
 fun SceneView(spec: SceneSpec, params: TreeParams?, species: Int, shape: Int, soilBottom: Boolean, bottomInsetPx: Int, resetKey: Int, modifier: Modifier = Modifier, onTap: () -> Unit = {}) {
     // A fa építése háttérszálon fut; csúszka mozgatásakor az előző, még futó számítás eredménye eldobódik.
     val mesh by produceState<TreeMesh?>(null, params, species, shape, soilBottom, spec.kind) {
-        value = if (params == null || spec.kind != "tree") null else withContext(Dispatchers.Default) { buildTree(params, species, shape, BuildOptions(soilBottom = soilBottom)) }
+        value = if (params == null || spec.kind != "tree") null else try {
+            withContext(Dispatchers.Default) { buildTree(params, species, shape, BuildOptions(soilBottom = soilBottom)) }
+        } catch (c: kotlinx.coroutines.CancellationException) { throw c } catch (t: Throwable) { CrashLog.record("fa-építés", t); null }
     }
     val current = mesh
     AndroidView(
@@ -112,11 +115,11 @@ private class GlView(ctx: Context) : GLSurfaceView(ctx) {
         if (renderer.sourceMesh !== m) {
             renderer.sourceMesh = m
             // a fa a talajszinttől (TREE_GROUND) épül: a talaj legyen y = 0
-            renderer.tree = if (m == null || m.vertexCount > MAX_VERTICES) null else {
+            renderer.tree = if (m == null || m.vertexCount > MAX_VERTICES || m.nor.size != m.pos.size || m.uv.size < m.vertexCount * 2 || m.idx.any { it < 0 || it >= m.vertexCount }) null else try {
                 val pos = m.pos.copyOf()
                 for (i in 0 until pos.size / 3) pos[i * 3 + 1] = pos[i * 3 + 1] - TREE_GROUND.toFloat()
                 buf(pos, m.nor, m.uv, ShortArray(m.idx.size) { m.idx[it].toShort() })
-            }
+            } catch (t: Throwable) { CrashLog.record("fa-puffer", t); null }
             if (m != null && kindChanged.not()) renderer.treeTop = (m.topY - TREE_GROUND).toFloat()
         }
         if (first || kindChanged) renderer.frame(spec, m)
@@ -250,7 +253,14 @@ private class SceneRenderer : GLSurfaceView.Renderer {
         GLES20.glViewport(0, 0, w, h)
     }
 
+    @Volatile private var failed = false
+
     override fun onDrawFrame(gl: GL10?) {
+        if (failed) return
+        try { draw() } catch (t: Throwable) { failed = true; CrashLog.record("3D rajzolás", t) }
+    }
+
+    private fun draw() {
         val s = spec
         val fog = s?.fog ?: floatArrayOf(0.56f, 0.66f, 0.55f)
         GLES20.glClearColor(fog[0], fog[1], fog[2], 1f)
