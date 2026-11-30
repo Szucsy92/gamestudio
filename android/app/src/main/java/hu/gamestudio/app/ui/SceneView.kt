@@ -6,6 +6,7 @@ import android.opengl.GLSurfaceView
 import android.opengl.Matrix
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
+import android.view.ViewConfiguration
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
@@ -32,6 +33,7 @@ import java.nio.ShortBuffer
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.sin
 import kotlinx.coroutines.Dispatchers
@@ -43,7 +45,7 @@ import kotlinx.coroutines.withContext
  * `tree`: a Fák jelenetéhez épített fa; `spec`: a többi elem jelenete (fénypontok, gyűrűk, gömbök).
  */
 @Composable
-fun SceneView(spec: SceneSpec, params: TreeParams?, species: Int, shape: Int, soilBottom: Boolean, bottomInsetPx: Int, resetKey: Int, modifier: Modifier = Modifier) {
+fun SceneView(spec: SceneSpec, params: TreeParams?, species: Int, shape: Int, soilBottom: Boolean, bottomInsetPx: Int, resetKey: Int, modifier: Modifier = Modifier, onTap: () -> Unit = {}) {
     // A fa építése háttérszálon fut; csúszka mozgatásakor az előző, még futó számítás eredménye eldobódik.
     val mesh by produceState<TreeMesh?>(null, params, species, shape, soilBottom, spec.kind) {
         value = if (params == null || spec.kind != "tree") null else withContext(Dispatchers.Default) { buildTree(params, species, shape, BuildOptions(soilBottom = soilBottom)) }
@@ -56,6 +58,7 @@ fun SceneView(spec: SceneSpec, params: TreeParams?, species: Int, shape: Int, so
             v.setScene(spec, current)
             v.setInset(bottomInsetPx)
             v.resetIfChanged(resetKey)
+            v.onTap = onTap
         },
     )
 }
@@ -84,6 +87,13 @@ private class GlView(ctx: Context) : GLSurfaceView(ctx) {
     private var lastMidX = 0f
     private var lastMidY = 0f
     private var resetSeen = 0
+
+    /** Egy rövid, egyujjas koppintás (nem húzás, nem csippentés) – a munkaasztal fiókjának bezárásához. */
+    var onTap: () -> Unit = {}
+    private val slop = ViewConfiguration.get(ctx).scaledTouchSlop.toFloat()
+    private var downX = 0f
+    private var downY = 0f
+    private var tapOk = false
 
     init {
         setEGLContextClientVersion(2)
@@ -124,9 +134,11 @@ private class GlView(ctx: Context) : GLSurfaceView(ctx) {
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
         scale.onTouchEvent(e)
+        if (tapOk && e.actionMasked == MotionEvent.ACTION_MOVE && hypot(e.x - downX, e.y - downY) > slop) tapOk = false
         when (e.actionMasked) {
-            MotionEvent.ACTION_DOWN -> { lastX = e.x; lastY = e.y }
-            MotionEvent.ACTION_POINTER_DOWN -> { lastMidX = (e.getX(0) + e.getX(1)) / 2; lastMidY = (e.getY(0) + e.getY(1)) / 2 }
+            MotionEvent.ACTION_DOWN -> { lastX = e.x; lastY = e.y; downX = e.x; downY = e.y; tapOk = true }
+            MotionEvent.ACTION_CANCEL -> tapOk = false
+            MotionEvent.ACTION_POINTER_DOWN -> { tapOk = false; lastMidX = (e.getX(0) + e.getX(1)) / 2; lastMidY = (e.getY(0) + e.getY(1)) / 2 }
             MotionEvent.ACTION_MOVE -> if (e.pointerCount == 1 && !scale.isInProgress) {
                 renderer.yaw -= (e.x - lastX) * 0.4f
                 renderer.pitch = (renderer.pitch + (e.y - lastY) * 0.3f).coerceIn(-89f, 89f)
@@ -139,7 +151,12 @@ private class GlView(ctx: Context) : GLSurfaceView(ctx) {
                 lastMidX = mx; lastMidY = my
                 requestRender()
             }
-            MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_UP -> { lastX = e.x; lastY = e.y }
+            MotionEvent.ACTION_UP -> {
+                lastX = e.x; lastY = e.y
+                if (tapOk) onTap()
+                tapOk = false
+            }
+            MotionEvent.ACTION_POINTER_UP -> { lastX = e.x; lastY = e.y }
         }
         return true
     }

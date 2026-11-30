@@ -3,10 +3,16 @@ package hu.gamestudio.app.ui
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,9 +20,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -32,10 +40,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -92,9 +104,9 @@ fun StudioScreen(graph: AppGraph) {
         val tree = model?.tree
         val spec = remember(sceneKind, model, edits) { buildScene(sceneKind, SceneValues(model, edits)) }
         if (model != null) {
-            SceneView(spec, if (tree != null && tree.found) species[active] else null, active, shape, tree?.soilBottom ?: false, benchH, resetKey, Modifier.fillMaxSize())
+            SceneView(spec, if (tree != null && tree.found) species[active] else null, active, shape, tree?.soilBottom ?: false, benchH, resetKey, Modifier.fillMaxSize(), onTap = { open = null })
         } else {
-            Viewport(Modifier.fillMaxSize())
+            Viewport(Modifier.fillMaxSize(), onTap = { open = null })
         }
         if (model != null) {
             Box(Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(12.dp)) { DockChip("Nézet ⟲", selected = false, onClick = { resetKey++ }) }
@@ -109,7 +121,7 @@ fun StudioScreen(graph: AppGraph) {
             error?.let { Text(it, color = Palette.danger, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp).clickable { store.clearMessages() }) }
             notice?.let { Text(it, color = Palette.text, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp).clickable { store.clearMessages() }) }
         }
-        Workbench(open, { open = if (open == it) null else it }, graph, catalog, Modifier.align(Alignment.BottomCenter).onSizeChanged { benchH = it.height })
+        Workbench(open, { open = if (open == it) null else it }, { open = null }, graph, catalog, Modifier.align(Alignment.BottomCenter).onSizeChanged { benchH = it.height })
         val release = avail
         if (release != null && !dismissed) {
             UpdateDialog(release, status, percent, onLater = { graph.dismissUpdate() }, onDownload = { graph.startUpdate() })
@@ -119,8 +131,8 @@ fun StudioScreen(graph: AppGraph) {
 
 /** Üres nézet (rács), amíg nincs betöltött repó vagy nincs benne megjeleníthető jelenet. */
 @Composable
-private fun Viewport(modifier: Modifier) {
-    Canvas(modifier) {
+private fun Viewport(modifier: Modifier, onTap: () -> Unit) {
+    Canvas(modifier.pointerInput(Unit) { detectTapGestures { onTap() } }) {
         drawRect(Brush.verticalGradient(listOf(Palette.bgTop, Palette.bg)))
         val step = 48.dp.toPx()
         var x = 0f
@@ -131,16 +143,45 @@ private fun Viewport(modifier: Modifier) {
 }
 
 @Composable
-private fun Workbench(open: String?, onSelect: (String) -> Unit, graph: AppGraph, catalog: List<GameElement>?, modifier: Modifier) {
+private fun Workbench(open: String?, onSelect: (String) -> Unit, onClose: () -> Unit, graph: AppGraph, catalog: List<GameElement>?, modifier: Modifier) {
     val store = graph.studio
     val model by store.model.collectAsState()
     val edits by store.edits.collectAsState()
     val species by store.species.collectAsState()
     val shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
     val maxH = (LocalConfiguration.current.screenHeightDp * 0.55f).dp
+    val density = LocalDensity.current
+    val maxHpx = with(density) { maxH.toPx() }
+    val closeAt = with(density) { 72.dp.toPx() }
+    // A fiók tetejénél megfogva lefelé húzható: a fiók magassága a húzás mértékével csökken, elég messzire (vagy gyorsan) húzva bezárul.
+    var drag by remember { mutableStateOf(0f) }
+    LaunchedEffect(open) { drag = 0f }
+    val dragState = rememberDraggableState { d -> drag = (drag + d).coerceAtLeast(0f) }
     Column(modifier.fillMaxWidth().clip(shape).background(Palette.panel).border(1.dp, Palette.border, shape).navigationBarsPadding()) {
         if (open != null) {
-            Column(Modifier.fillMaxWidth().heightIn(max = maxH)) {
+            Column(
+                Modifier.fillMaxWidth().heightIn(max = maxH).clipToBounds().layout { m, c ->
+                    val p = m.measure(c)
+                    layout(p.width, (p.height - drag.toInt()).coerceAtLeast(0)) { p.place(0, 0) }
+                },
+            ) {
+                Box(
+                    Modifier.fillMaxWidth().height(28.dp).draggable(
+                        state = dragState,
+                        orientation = Orientation.Vertical,
+                        onDragStopped = { velocity ->
+                            if (drag > closeAt || velocity > 1200f) {
+                                animate(drag, maxHpx, animationSpec = tween(160)) { v, _ -> drag = v }
+                                onClose()
+                            } else {
+                                animate(drag, 0f, animationSpec = tween(160)) { v, _ -> drag = v }
+                            }
+                        },
+                    ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(Modifier.width(40.dp).height(4.dp).clip(RoundedCornerShape(50)).background(Palette.border))
+                }
                 when {
                     open == "repo" -> RepoPanel(graph)
                     open == "update" -> UpdatePanel(graph)
