@@ -37,6 +37,7 @@ import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.sin
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -49,7 +50,14 @@ import kotlinx.coroutines.withContext
 fun SceneView(spec: SceneSpec, params: TreeParams?, species: Int, shape: Int, soilBottom: Boolean, bottomInsetPx: Int, resetKey: Int, modifier: Modifier = Modifier, onTap: () -> Unit = {}) {
     // A fa építése háttérszálon fut; csúszka mozgatásakor az előző, még futó számítás eredménye eldobódik.
     val mesh by produceState<TreeMesh?>(null, params, species, shape, soilBottom, spec.kind) {
-        value = if (params == null || spec.kind != "tree") null else withContext(Dispatchers.Default) { buildTree(params, species, shape, BuildOptions(soilBottom = soilBottom)) }
+        // A repóból jövő TREE_* értékek bármilyenek lehetnek: egy hiba (vagy OOM) a fa-építésben ne vigye el az appot, csak a fa maradjon el.
+        value = if (params == null || spec.kind != "tree") null else try {
+            withContext(Dispatchers.Default) { buildTree(params, species, shape, BuildOptions(soilBottom = soilBottom)) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            null
+        }
     }
     val current = mesh
     AndroidView(

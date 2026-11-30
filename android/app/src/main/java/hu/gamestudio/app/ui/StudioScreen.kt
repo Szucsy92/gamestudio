@@ -60,6 +60,7 @@ import hu.gamestudio.app.UpdateCheck
 import hu.gamestudio.app.UpdateStatus
 import hu.gamestudio.app.domain.AppRelease
 import hu.gamestudio.app.studio.GameElement
+import hu.gamestudio.app.studio.SceneSpec
 import hu.gamestudio.app.studio.SceneValues
 import hu.gamestudio.app.studio.findShaders
 import hu.gamestudio.app.studio.buildScene
@@ -111,7 +112,11 @@ fun StudioScreen(graph: AppGraph) {
 
     Box(Modifier.fillMaxSize().background(Palette.bg)) {
         val tree = model?.tree
-        val spec = remember(sceneKind, model, edits) { buildScene(sceneKind, SceneValues(model, edits)) }
+        val spec = remember(sceneKind, model, edits) {
+            // A jelenet a repó értékeiből épül: hibánál üres jelenet, ne omoljon össze az app.
+            try { buildScene(sceneKind, SceneValues(model, edits)) }
+            catch (t: Throwable) { SceneSpec(sceneKind, emptyList(), 3f, 30f, floatArrayOf(0.56f, 0.66f, 0.55f)) }
+        }
         val shaderProg = if (open == "shader") shaders.firstOrNull { it.id == shaderId } else null
         if (model != null && shaderProg != null) {
             ShaderView(shaderProg, shaderOv.toMap(), onStatus = { shaderStatus = it }, onTap = { open = null }, modifier = Modifier.fillMaxSize())
