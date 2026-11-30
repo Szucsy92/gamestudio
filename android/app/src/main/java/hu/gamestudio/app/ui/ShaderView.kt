@@ -38,7 +38,7 @@ class ShaderStatus(val error: String?, val floats: List<ShaderFloat>)
  * Egy ujj forgat, két ujj nagyít, egy koppintás `onTap`.
  */
 @Composable
-fun ShaderView(program: ShaderProgram, overrides: Map<String, Float>, onStatus: (ShaderStatus) -> Unit, onTap: () -> Unit, modifier: Modifier = Modifier) {
+fun ShaderView(program: ShaderProgram, overrides: Map<String, Float>, onStatus: (ShaderStatus) -> Unit, onTap: () -> Unit, modifier: Modifier = Modifier, bottomInsetPx: Int = 0, resetKey: Int = 0) {
     AndroidView(
         modifier = modifier,
         factory = { ctx -> GlShaderView(ctx) },
@@ -47,6 +47,8 @@ fun ShaderView(program: ShaderProgram, overrides: Map<String, Float>, onStatus: 
             v.onTap = onTap
             v.renderer.overrides = overrides
             v.renderer.want = program
+            v.renderer.insetPx = bottomInsetPx
+            v.resetIfChanged(resetKey)
         },
     )
 }
@@ -67,6 +69,16 @@ private class GlShaderView(ctx: Context) : GLSurfaceView(ctx) {
     private var downX = 0f
     private var downY = 0f
     private var tapOk = false
+    private var lastMidX = 0f
+    private var lastMidY = 0f
+    private var resetSeen = 0
+
+    fun resetIfChanged(key: Int) {
+        if (key == resetSeen) return
+        resetSeen = key
+        renderer.yaw = 25f; renderer.pitch = 12f; renderer.dist = 4.5f
+        renderer.tx = 0f; renderer.ty = 0f; renderer.tz = 0f
+    }
 
     init {
         setEGLContextClientVersion(3)
@@ -80,11 +92,16 @@ private class GlShaderView(ctx: Context) : GLSurfaceView(ctx) {
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> { lastX = e.x; lastY = e.y; downX = e.x; downY = e.y; tapOk = true }
             MotionEvent.ACTION_CANCEL -> tapOk = false
-            MotionEvent.ACTION_POINTER_DOWN -> tapOk = false
+            MotionEvent.ACTION_POINTER_DOWN -> { tapOk = false; lastMidX = (e.getX(0) + e.getX(1)) / 2; lastMidY = (e.getY(0) + e.getY(1)) / 2 }
             MotionEvent.ACTION_MOVE -> if (e.pointerCount == 1 && !scale.isInProgress) {
                 renderer.yaw -= (e.x - lastX) * 0.4f
                 renderer.pitch = (renderer.pitch + (e.y - lastY) * 0.3f).coerceIn(-89f, 89f)
                 lastX = e.x; lastY = e.y
+            } else if (e.pointerCount >= 2) {
+                val mx = (e.getX(0) + e.getX(1)) / 2
+                val my = (e.getY(0) + e.getY(1)) / 2
+                renderer.pan(mx - lastMidX, my - lastMidY, height)
+                lastMidX = mx; lastMidY = my
             }
             MotionEvent.ACTION_UP -> {
                 if (tapOk) onTap()
@@ -108,6 +125,19 @@ private class ShaderRenderer(val report: (ShaderStatus) -> Unit) : GLSurfaceView
     @Volatile var yaw = 25f
     @Volatile var pitch = 12f
     @Volatile var dist = 4.5f
+    @Volatile var insetPx = 0
+    @Volatile var tx = 0f
+    @Volatile var ty = 0f
+    @Volatile var tz = 0f
+
+    /** Két ujjas eltolás: a kamera síkjában viszi a célpontot. */
+    fun pan(dx: Float, dy: Float, viewH: Int) {
+        val k = dist * 1.1f / max(1, viewH)
+        val yawR = Math.toRadians(yaw.toDouble())
+        tx -= (cos(yawR) * dx * k).toFloat()
+        tz += (sin(yawR) * dx * k).toFloat()
+        ty += dy * k
+    }
 
     private var built: ShaderProgram? = null
     private var pending: ShaderProgram? = null
@@ -129,6 +159,8 @@ private class ShaderRenderer(val report: (ShaderStatus) -> Unit) : GLSurfaceView
     private val invVp = FloatArray(16)
     private val identity = FloatArray(16).also { Matrix.setIdentityM(it, 0) }
     private val eye = FloatArray(3)
+    private val shiftM = FloatArray(16)
+    private val pvM = FloatArray(16)
 
     private lateinit var spherePos: FloatBuffer
     private lateinit var sphereNor: FloatBuffer
@@ -175,12 +207,17 @@ private class ShaderRenderer(val report: (ShaderStatus) -> Unit) : GLSurfaceView
 
         val yr = Math.toRadians(yaw.toDouble())
         val pr = Math.toRadians(pitch.toDouble())
-        eye[0] = (dist * cos(pr) * sin(yr)).toFloat()
-        eye[1] = (dist * sin(pr)).toFloat()
-        eye[2] = (dist * cos(pr) * cos(yr)).toFloat()
+        eye[0] = tx + (dist * cos(pr) * sin(yr)).toFloat()
+        eye[1] = ty + (dist * sin(pr)).toFloat()
+        eye[2] = tz + (dist * cos(pr) * cos(yr)).toFloat()
         Matrix.perspectiveM(proj, 0, 40f, width.toFloat() / height, 0.2f, 600f)
-        Matrix.setLookAtM(view, 0, eye[0], eye[1], eye[2], 0f, 0f, 0f, 0f, 1f, 0f)
-        Matrix.multiplyMM(vp, 0, proj, 0, view, 0)
+        // a munkaasztal által takart sáv fölé tolja a képet (a teljes képernyős shadereket nem)
+        val sh = if (screenMode) 0f else insetPx.toFloat() / height
+        Matrix.setIdentityM(shiftM, 0)
+        Matrix.translateM(shiftM, 0, 0f, sh, 0f)
+        Matrix.multiplyMM(pvM, 0, shiftM, 0, proj, 0)
+        Matrix.setLookAtM(view, 0, eye[0], eye[1], eye[2], tx, ty, tz, 0f, 1f, 0f)
+        Matrix.multiplyMM(vp, 0, pvM, 0, view, 0)
         if (!Matrix.invertM(invVp, 0, vp, 0)) Matrix.setIdentityM(invVp, 0)
 
         GLES20.glUseProgram(program)

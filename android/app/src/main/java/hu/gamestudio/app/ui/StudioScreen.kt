@@ -98,6 +98,9 @@ fun StudioScreen(graph: AppGraph) {
     // Shader-előnézet: a repó shaderei a szerkesztésekkel; a Shader fülön a kiválasztott fut a 3D nézet helyén.
     val shaders: List<ShaderProgram> = remember(model, edits) { try { model?.let { findShaders(it, edits) } ?: emptyList<ShaderProgram>() } catch (t: Throwable) { CrashLog.record("shader-keresés", t); emptyList<ShaderProgram>() } }
     var shaderId by remember { mutableStateOf<String?>(null) }
+    // A shader-nézet – az elemek jeleneteihez hasonlóan – a fiók bezárása után is megmarad, amíg egy elem fülét nem nyitod meg.
+    var showShader by remember { mutableStateOf(false) }
+    LaunchedEffect(open) { if (open == "shader") showShader = true else if (open?.startsWith("el:") == true) showShader = false }
     val shaderOv = remember { mutableStateMapOf<String, Float>() }
     var shaderStatus by remember { mutableStateOf<ShaderStatus?>(null) }
     val shaderUi = ShaderUi(shaders, shaderId, { shaderId = it; shaderOv.clear(); shaderStatus = null }, shaderStatus, shaderOv)
@@ -118,9 +121,9 @@ fun StudioScreen(graph: AppGraph) {
     Box(Modifier.fillMaxSize().background(Palette.bg)) {
         val tree = model?.tree
         val spec = remember(sceneKind, model, edits) { try { buildScene(sceneKind, SceneValues(model, edits)) } catch (t: Throwable) { CrashLog.record("jelenet", t); buildScene("tree", SceneValues(null, emptyMap())) } }
-        val shaderProg = if (open == "shader") shaders.firstOrNull { it.id == shaderId } else null
+        val shaderProg = if (showShader) shaders.firstOrNull { it.id == shaderId } else null
         if (model != null && shaderProg != null) {
-            ShaderView(shaderProg, shaderOv.toMap(), onStatus = { shaderStatus = it }, onTap = { open = null }, modifier = Modifier.fillMaxSize())
+            ShaderView(shaderProg, shaderOv.toMap(), onStatus = { shaderStatus = it }, onTap = { open = null }, modifier = Modifier.fillMaxSize(), bottomInsetPx = benchH, resetKey = resetKey)
         } else if (model != null) {
             SceneView(spec, if (tree != null && tree.found) species[active] else null, active, shape, tree?.soilBottom ?: false, benchH, resetKey, Modifier.fillMaxSize(), onTap = { open = null })
         } else {
