@@ -34,12 +34,12 @@ A `versionCode` a futás sorszáma (+ az opcionális `VERSION_CODE_OFFSET` vált
 ## Használat
 
 1. *Repó* → **Repó megnyitása (ZIP)**: válaszd ki a játék repóját (pl. a GitHubról letöltött `woodland-weave-run-main.zip`). A stúdió megkeresi a Kotlin kódban a hangolható számokat (a repó ZIP-je az app saját mappájában marad, újraindítás után folytatódik).
-2. A dock elemei (Kapuk, Fekete lyuk, Power-up, Színek, Fények, Grafika, Játékmenet, Hang, Egyéb, Kód) lenyíló csoportokat és csúszkákat nyitnak; a módosított sor mellett ↺ visszaállít.
+2. A dock elemei játékelemek (Fák, Talaj, Ég, Fények, Pollen, Gömbök, Követő, Ereklyék, Kapuk, Nap kapu, Fekete lyuk, Erdei fények, Futó, Rajzolás, Utófeldolgozás, Sprite-ok, Alakzatok, Hang, Felület). Mindegyik alatt a kódban hozzá tartozó ÖSSZES szám van, kódszakaszonként lenyíló csoportokban, soronként egy csúszkával (a sor alatt a kódsor, benne a szám kiemelve). A *Keresés* minden számban keres (név, kód, megjegyzés).
 3. *Változások*: a módosított értékek listája egyenkénti és együttes visszavonással, és **Módosított ZIP mentése**: az eredeti repó minden fájlja változatlanul, a módosított Kotlin források átírva, mellé `GameStudio/CHANGES.md`.
 
 ## Állapot
 
-**3D nézet:** OpenGL ES 2 felület (`ui/SceneView.kt`), teljes képernyős, a rendszersávok alatt is. Egy ujj forgat, csíptetés közelít; a fa a munkaasztal fölötti szabad részre kerül. Most a fák jelenete van meg (a *Fák* elem); a többi elem (kapuk, fekete lyuk, power-up) jelenete a következő lépés.
+**3D nézet:** OpenGL ES 2 felület (`ui/SceneView.kt`), teljes képernyős, a rendszersávok alatt is. Egy ujj forgat (a talaj alá is, lentről is látszik), két ujj közelít és eltol, a *Nézet ⟲* gomb visszaáll az alapnézetre. A jelenet a megnyitott elemhez igazodik és a kódbeli értékekből épül (`studio/Scene.kt`): gömbök és fénypontjuk (Gömbök), ereklye-spirál, tündérkör és spóra-halmaz (Ereklyék), kapu-gyűrű és izzása (Kapuk), a földre fektetett nap kapu portállal (Nap kapu), fekete lyuk a gyűrűivel, erdei fények, pollen és pára, a fa (Fák). Egy csúszka mozgatása azonnal látszik.
 
 **Fa-szerkesztő** (*Fák*): faj- és alakválasztó, háromszögszám (átlag / fa az eredetihez képest), a Meshes.kt TREE_* értékei csoportonként csúszkákkal, és a **Háromszögek csökkentése**: cél-csúszka (25–100%) és gomb fajonként vagy mind a négy fajra. A kereső az oldalszám, körbeosztás, törzstő-sorok és ágak-gyűrűi kombinációi közül azt választja, ami eléri a célt és a legközelebb marad az eredeti fához (távolság a valódi hálón, cm-ben kiírva). Egy régebbi `Meshes.kt` betöltéskor megkapja a `TREE_MIN_SIDES` és `TREE_FLARE_ROWS` tömböt (az alapérték az eredeti viselkedés); ez a kiírt ZIP-ben is benne van.
 
@@ -47,6 +47,8 @@ A `versionCode` a futás sorszáma (+ az opcionális `VERSION_CODE_OFFSET` vált
 
 | Kotlin | TS forrás | Tartalom |
 |---|---|---|
+| `GameCatalog.kt` | (új, a valódi repóhoz) | játékelemek: szakasz → elem szabályok, sorcímkék a kódból (függvény-paraméternevek) |
+| `Scene.kt` | (új) | a 3D jelenetek a kód értékeiből |
 | `Scan.kt` | `studio/scan.ts` | számkereső (Kotlin + GLSL), kiírás, visszaírás, csúszkatartomány, megjegyzések |
 | `Catalog.kt`, `StudioData.kt` | `studio/catalog.ts`, `curated.ts` | elemek → csoportok → sorok, kurált magyar sorok, kódnevek |
 | `Repo.kt`, `StudioStore.kt` | `studio/repo.ts` | ZIP olvasás/írás, állapot, mentés |

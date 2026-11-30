@@ -23,6 +23,8 @@ class StudioStore(private val app: Application, private val scope: CoroutineScop
     val notice = MutableStateFlow<String?>(null)
     val repo = MutableStateFlow<RepoData?>(null)
     val model = MutableStateFlow<Model?>(null)
+    /** A játékelemek katalógusa (elemenként csoportok): a modellből háttérszálon épül. */
+    val catalog = MutableStateFlow<List<GameElement>?>(null)
     val edits = MutableStateFlow<Map<String, Double>>(emptyMap())
 
     /** A fa-szerkesztő értékei fajonként (a Meshes.kt TREE_* tömbjei), az aktív faj és az alak (0…15). */
@@ -55,6 +57,7 @@ class StudioStore(private val app: Application, private val scope: CoroutineScop
                 species.value = restoreSpecies(m, if (same) meta?.optJSONArray("species") else null)
                 activeSpecies.value = if (same) (meta?.optInt("active") ?: 0).coerceIn(0, m.tree.count - 1) else 0
                 shape.value = if (same) (meta?.optInt("shape") ?: 0).coerceIn(0, 15) else 0
+                catalog.value = buildGameCatalog(m)
                 repo.value = data; model.value = m; edits.value = saved
             } catch (e: Throwable) {
                 error.value = "A mentett repó nem tölthető be: ${e.message}"
@@ -82,6 +85,8 @@ class StudioStore(private val app: Application, private val scope: CoroutineScop
                 busy.value = "Számok keresése…"
                 val m = buildModel(data.texts)
                 species.value = m.tree.species; activeSpecies.value = 0; shape.value = 0; lodResults.value = emptyList()
+                busy.value = "Elemek rendezése…"
+                catalog.value = buildGameCatalog(m)
                 repo.value = data; model.value = m; edits.value = emptyMap()
                 save()
                 notice.value = "${m.lits.size} szám a ${m.files.size} Kotlin fájlban."

@@ -70,6 +70,16 @@ class Model(
     val dynamic: Boolean,
 ) {
     val treeFound: Boolean get() = tree.found
+
+    /** Névvel adott értékek szakasz és név szerint ("Visuals.GateRing|RADIUS", "Palette|fog"): a 3D jelenetek ebből olvasnak. */
+    val declIndex: Map<String, Literal> by lazy {
+        val m = HashMap<String, Literal>()
+        for (l in lits.values) {
+            val d = l.decl ?: continue
+            m.putIfAbsent("${l.section}|$d", l)
+        }
+        m
+    }
 }
 
 val ELEMENTS: List<ElementDef> = listOf(

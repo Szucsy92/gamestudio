@@ -46,6 +46,9 @@ import hu.gamestudio.app.AppGraph
 import hu.gamestudio.app.UpdateCheck
 import hu.gamestudio.app.UpdateStatus
 import hu.gamestudio.app.domain.AppRelease
+import hu.gamestudio.app.studio.GameElement
+import hu.gamestudio.app.studio.SceneValues
+import hu.gamestudio.app.studio.buildScene
 import hu.gamestudio.app.studio.treeChangedCount
 
 /**
@@ -60,11 +63,21 @@ fun StudioScreen(graph: AppGraph) {
     val species by store.species.collectAsState()
     val active by store.activeSpecies.collectAsState()
     val shape by store.shape.collectAsState()
+    val edits by store.edits.collectAsState()
+    val catalog by store.catalog.collectAsState()
     val busy by store.busy.collectAsState()
     val error by store.error.collectAsState()
     val notice by store.notice.collectAsState()
     var open by remember { mutableStateOf<String?>(null) }
     var benchH by remember { mutableStateOf(0) }
+    // A 3D nézet jelenete a megnyitott elemhez igazodik; elem nélkül marad az utolsó.
+    var sceneKind by remember { mutableStateOf("tree") }
+    var resetKey by remember { mutableStateOf(0) }
+    LaunchedEffect(open, catalog) {
+        val id = open?.takeIf { it.startsWith("el:") }?.removePrefix("el:")
+        val el = catalog?.firstOrNull { it.id == id }
+        if (el != null) sceneKind = el.scene
+    }
     val avail by graph.availableUpdate.collectAsState()
     val dismissed by graph.updateDismissed.collectAsState()
     val status by graph.updateStatus.collectAsState()
@@ -77,10 +90,14 @@ fun StudioScreen(graph: AppGraph) {
 
     Box(Modifier.fillMaxSize().background(Palette.bg)) {
         val tree = model?.tree
-        if (tree != null && tree.found) {
-            SceneView(species[active], active, shape, tree.soilBottom, benchH, Modifier.fillMaxSize())
+        val spec = remember(sceneKind, model, edits) { buildScene(sceneKind, SceneValues(model, edits)) }
+        if (model != null) {
+            SceneView(spec, if (tree != null && tree.found) species[active] else null, active, shape, tree?.soilBottom ?: false, benchH, resetKey, Modifier.fillMaxSize())
         } else {
             Viewport(Modifier.fillMaxSize())
+        }
+        if (model != null) {
+            Box(Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(12.dp)) { DockChip("Nézet ⟲", selected = false, onClick = { resetKey++ }) }
         }
         Column(Modifier.align(Alignment.TopStart).statusBarsPadding().padding(16.dp)) {
             Text("GameStudio", color = Palette.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
@@ -92,7 +109,7 @@ fun StudioScreen(graph: AppGraph) {
             error?.let { Text(it, color = Palette.danger, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp).clickable { store.clearMessages() }) }
             notice?.let { Text(it, color = Palette.text, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp).clickable { store.clearMessages() }) }
         }
-        Workbench(open, { open = if (open == it) null else it }, graph, Modifier.align(Alignment.BottomCenter).onSizeChanged { benchH = it.height })
+        Workbench(open, { open = if (open == it) null else it }, graph, catalog, Modifier.align(Alignment.BottomCenter).onSizeChanged { benchH = it.height })
         val release = avail
         if (release != null && !dismissed) {
             UpdateDialog(release, status, percent, onLater = { graph.dismissUpdate() }, onDownload = { graph.startUpdate() })
@@ -114,7 +131,7 @@ private fun Viewport(modifier: Modifier) {
 }
 
 @Composable
-private fun Workbench(open: String?, onSelect: (String) -> Unit, graph: AppGraph, modifier: Modifier) {
+private fun Workbench(open: String?, onSelect: (String) -> Unit, graph: AppGraph, catalog: List<GameElement>?, modifier: Modifier) {
     val store = graph.studio
     val model by store.model.collectAsState()
     val edits by store.edits.collectAsState()
@@ -128,8 +145,11 @@ private fun Workbench(open: String?, onSelect: (String) -> Unit, graph: AppGraph
                     open == "repo" -> RepoPanel(graph)
                     open == "update" -> UpdatePanel(graph)
                     open == "changes" -> ChangesPanel(graph)
+                    open == "search" -> {
+                        if (model != null && catalog != null) SearchPanel(model!!, catalog, edits, store)
+                    }
                     open.startsWith("el:") -> {
-                        val el = model?.elements?.firstOrNull { it.id == open.removePrefix("el:") }
+                        val el = catalog?.firstOrNull { it.id == open.removePrefix("el:") }
                         if (el != null && model != null) ElementPanel(model!!, el, edits, store) else Text("Nincs ilyen elem.", color = Palette.muted, modifier = Modifier.padding(20.dp))
                     }
                 }
@@ -137,7 +157,8 @@ private fun Workbench(open: String?, onSelect: (String) -> Unit, graph: AppGraph
         }
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             DockChip("Repó", selected = open == "repo", onClick = { onSelect("repo") })
-            model?.elements?.forEach { el ->
+            if (catalog != null) DockChip("Keresés", selected = open == "search", onClick = { onSelect("search") })
+            catalog?.forEach { el ->
                 DockChip(el.short, selected = open == "el:${el.id}", onClick = { onSelect("el:${el.id}") })
             }
             if (model != null) {

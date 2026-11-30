@@ -49,7 +49,8 @@ fun referencePreset(sp: Int): TreeParams {
     return TreeParams(d)
 }
 
-fun initialSpecies(): List<TreeParams> = listOf(fileDefaults(0), fileDefaults(1), referencePreset(2), fileDefaults(3))
+/** A kiinduló értékek a játék Meshes_Reference_Tree.kt-jából (nincs hozzáhangolt előbeállítás). */
+fun initialSpecies(): List<TreeParams> = List(4) { fileDefaults(it) }
 
 /** Mentett értékek a csúszkák tartományába szorítva. */
 fun clampParams(saved: Map<String, Double>, base: TreeParams): TreeParams {

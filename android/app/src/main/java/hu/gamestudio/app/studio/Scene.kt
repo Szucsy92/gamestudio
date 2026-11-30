@@ -1,0 +1,246 @@
+package hu.gamestudio.app.studio
+
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.floor
+import kotlin.math.max
+import kotlin.math.sin
+
+/**
+ * A 3D nézet jelenetei: minden játékelemhez a kódban lévő értékekből épül (méret, sugár, darabszám, áttetszőség, szín),
+ * így egy csúszka mozgatása azonnal látszik. Tiszta Kotlin, GL nélkül (a rajzolás a SceneView-ban van).
+ * A jelenet a játék elemeit egyszerűsítve mutatja (gömb, gyűrű, fénypont-sprite-ok), a méretek és arányok a kód szerintiek.
+ */
+const val MESH_SPHERE = 0
+const val MESH_QUAD = 1
+const val MESH_TORUS = 2
+const val MESH_DISC = 3
+
+const val MODE_LIT = 0
+const val MODE_GLOW = 1
+const val MODE_RING = 2
+
+class SceneItem(
+    val mesh: Int,
+    val pos: DoubleArray,
+    val rot: DoubleArray,
+    val scale: DoubleArray,
+    val color: FloatArray,
+    val alpha: Float,
+    val mode: Int,
+    val additive: Boolean = false,
+    /** Mindig a kamera felé néz (fénypontok). */
+    val billboard: Boolean = false,
+    val emissive: Float = 0f,
+    /** Csőarány a gyűrűnél (cső sugara / gyűrű sugara). */
+    val ratio: Float = 0f,
+)
+
+class SceneSpec(
+    val kind: String,
+    val items: List<SceneItem>,
+    /** A kamera alapértelmezett célpontja (magasság) és távolsága ehhez a jelenethez. */
+    val targetY: Float,
+    val dist: Float,
+    /** Köd- és háttérszín (a paletta nappali ködszíne). */
+    val fog: FloatArray,
+)
+
+/** Az értékek forrása: a repó névvel adott értékei a szerkesztésekkel; modell nélkül a kód szerinti alapértékek. */
+class SceneValues(private val model: Model?, private val edits: Map<String, Double>) {
+    fun num(section: String, decl: String, def: Double): Double {
+        val m = model ?: return def
+        val l = m.declIndex["$section|$decl"] ?: return def
+        return valueOf(m, edits, l.id)
+    }
+
+    fun int(section: String, decl: String, def: Int): Int = floor(num(section, decl, def.toDouble()) + 0.5).toInt()
+
+    /** Paletta-szín (0xRRGGBB a Palette.kt-ból), megjelenítési térben. */
+    fun color(decl: String, def: Int): FloatArray {
+        val v = num("Palette", decl, def.toDouble()).toInt().coerceIn(0, 0xFFFFFF)
+        return floatArrayOf(((v shr 16) and 255) / 255f, ((v shr 8) and 255) / 255f, (v and 255) / 255f)
+    }
+}
+
+private fun rnd(i: Double, k: Double): Double {
+    val v = sin(i * 127.1 + k * 311.7) * 43758.5453
+    return v - floor(v)
+}
+
+private fun sphere(x: Double, y: Double, z: Double, r: Double, color: FloatArray, alpha: Float = 1f, emissive: Float = 0f) =
+    SceneItem(MESH_SPHERE, doubleArrayOf(x, y, z), doubleArrayOf(0.0, 0.0, 0.0), doubleArrayOf(r, r, r), color, alpha, MODE_LIT, emissive = emissive)
+
+private fun glow(x: Double, y: Double, z: Double, size: Double, color: FloatArray, alpha: Float, additive: Boolean = true) =
+    SceneItem(MESH_QUAD, doubleArrayOf(x, y, z), doubleArrayOf(0.0, 0.0, 0.0), doubleArrayOf(size, size, 1.0), color, alpha, MODE_GLOW, additive = additive, billboard = true)
+
+private fun ring(x: Double, y: Double, z: Double, rx: Double, radius: Double, ratio: Double, color: FloatArray, emissive: Float = 0.6f) =
+    SceneItem(MESH_TORUS, doubleArrayOf(x, y, z), doubleArrayOf(rx, 0.0, 0.0), doubleArrayOf(radius, radius, radius), color, 1f, MODE_LIT, emissive = emissive, ratio = ratio.toFloat())
+
+private fun dim(c: FloatArray, k: Float) = floatArrayOf(c[0] * k, c[1] * k, c[2] * k)
+
+/** A `kind` elemhez tartozó jelenet (tree, orb, relic, gate, daygate, hole, lights, atmos, world). */
+fun buildScene(kind: String, v: SceneValues): SceneSpec {
+    val fog = v.color("dayFog", 0x2f8f6e).let { floatArrayOf(it[0] * 1.2f + 0.2f, it[1] * 1.2f + 0.2f, it[2] * 1.2f + 0.2f) }
+        .map { it.coerceIn(0f, 1f) }.toFloatArray()
+    val items = ArrayList<SceneItem>()
+    var targetY = 3f
+    var dist = 30f
+    when (kind) {
+        "orb" -> {
+            val size = v.num("Visuals.OrbSphere", "SIZE", .462)
+            val h = v.num("Visuals.OrbSphere", "HEIGHT", 1.15)
+            val alpha = v.num("Visuals.OrbSphere", "ALPHA", .5).toFloat()
+            val emi = (v.num("Visuals.OrbSphere", "EMISSIVE", 1.6) / 3).toFloat()
+            val haloSize = v.num("Visuals.OrbHalo", "SIZE", 3.08)
+            val haloAlpha = v.num("Visuals.OrbHalo", "ALPHA", .6).toFloat()
+            val haloH = v.num("Visuals.OrbHalo", "HEIGHT", 1.15)
+            val colors = listOf(v.color("freezer", 0x2b6cff), v.color("ghost", 0x2ee88a), v.color("shock", 0xb04dff))
+            for ((i, c) in colors.withIndex()) {
+                val x = (i - 1) * 2.4
+                items.add(glow(x, haloH, 0.0, haloSize, c, haloAlpha))
+                items.add(sphere(x, h, 0.0, size, c, alpha, emi))
+            }
+            targetY = 1.2f; dist = 8f
+        }
+        "relic" -> {
+            val sec = "Visuals.Relic"
+            val secret = v.color("secret", 0x7fe8d8)
+            val n = v.int(sec, "SPIRAL_COUNT", 36)
+            val turns = v.num(sec, "SPIRAL_TURNS", 1.25)
+            val rad = v.num(sec, "SPIRAL_RADIUS", 3.2)
+            val size = v.num(sec, "SPIRAL_SIZE", .46)
+            val alpha = v.num(sec, "SPIRAL_ALPHA", .8).toFloat()
+            val half = max(1, n / 2)
+            for (arm in 0..1) for (i in 0 until half) {
+                val t = (i + 1.0) / half
+                val a = arm * PI + t * turns * 2 * PI
+                items.add(glow(-6 + cos(a) * rad * t, 1.2, sin(a) * rad * t, size, secret, alpha))
+            }
+            val trio = listOf(v.color("spiralTrio[0]", 0xff6bd6), v.color("spiralTrio[1]", 0x6bffe1), v.color("spiralTrio[2]", 0xffd36b))
+            val trioSize = v.num(sec, "TRIO_SIZE", .7)
+            val trioAlpha = v.num(sec, "TRIO_ALPHA", .95).toFloat()
+            for ((i, c) in trio.withIndex()) {
+                val t = .35 + i * .25
+                val a = i * 2.1 + t * turns * 2 * PI
+                items.add(glow(-6 + cos(a) * rad * t, 1.4, sin(a) * rad * t, trioSize, c, trioAlpha))
+            }
+            val fc = v.int(sec, "FAIRY_COUNT", 6)
+            val fr = v.num(sec, "FAIRY_RADIUS", 2.3)
+            val fh = v.num(sec, "FAIRY_HEIGHT", 1.0)
+            val fs = v.num(sec, "FAIRY_SPHERE", .3)
+            val fg = v.num(sec, "FAIRY_GLOW_SIZE", 2.2)
+            val fa = v.num(sec, "FAIRY_GLOW_ALPHA", .55).toFloat()
+            val fairy = intArrayOf(0x2b6cff, 0x2ee88a, 0xb04dff, 0xff7a3d, 0xf6ff4f, 0xff6bd6)
+            for (i in 0 until fc) {
+                val a = (i.toDouble() / max(1, fc)) * 2 * PI
+                val c = v.color("fairy[${i % 6}]", fairy[i % 6])
+                items.add(glow(6 + cos(a) * fr, fh, sin(a) * fr, fg, c, fa))
+                items.add(sphere(6 + cos(a) * fr, fh, sin(a) * fr, fs, c, .85f, .5f))
+            }
+            val cc = v.int(sec, "CLUSTER_COUNT", 34)
+            val cr = v.num(sec, "CLUSTER_RADIUS", 7.5)
+            val ch = v.num(sec, "CLUSTER_HEIGHT", 2.2)
+            val cs = v.num(sec, "CLUSTER_SIZE", .42)
+            val ca = v.num(sec, "CLUSTER_ALPHA", .65).toFloat()
+            for (i in 0 until cc) {
+                val a = rnd(i.toDouble(), 1.0) * 2 * PI
+                val d = Math.sqrt(rnd(i.toDouble(), 2.0)) * cr
+                items.add(glow(cos(a) * d, .3 + rnd(i.toDouble(), 3.0) * ch, sin(a) * d - 3, cs, secret, ca))
+            }
+            targetY = 1.5f; dist = 22f
+        }
+        "gate" -> {
+            val sec = "Visuals.GateRing"
+            val rad = v.num(sec, "RADIUS", 4.5)
+            val gap = v.num(sec, "GAP", .05)
+            val ratio = v.num(sec, "TORUS_TUBE", .056) / max(1e-6, v.num(sec, "TORUS_R", 2.4))
+            val tube = ratio * rad
+            val cy = gap + rad + tube
+            val c = v.color("green", 0x24d975)
+            items.add(ring(0.0, cy, 0.0, 0.0, rad, ratio, c))
+            val n = v.int(sec, "GLOW_COUNT", 22)
+            val size = v.num(sec, "GLOW_SIZE", 3.2)
+            val alpha = v.num(sec, "GLOW_ALPHA", .5).toFloat()
+            for (i in 0 until n) {
+                val a = (i.toDouble() / max(1, n)) * 2 * PI
+                items.add(glow(cos(a) * rad, cy + sin(a) * rad, 0.0, size, c, alpha))
+            }
+            targetY = cy.toFloat(); dist = (rad * 3.2).toFloat()
+        }
+        "daygate" -> {
+            val sec = "Visuals.DayGate"
+            val rad = v.num("Visuals.GateRing", "RADIUS", 4.5)
+            val ratio = v.num("Visuals.GateRing", "TORUS_TUBE", .056) / max(1e-6, v.num("Visuals.GateRing", "TORUS_R", 2.4))
+            val tube = ratio * rad
+            val portal = v.color("portal", 0xa58cff)
+            val rim = v.num(sec, "HOLE_RIM", .6)
+            val holeR = rad - rim * tube
+            items.add(SceneItem(MESH_DISC, doubleArrayOf(0.0, .03, 0.0), doubleArrayOf(0.0, 0.0, 0.0), doubleArrayOf(holeR, 1.0, holeR), dim(portal, .25), .95f, MODE_LIT))
+            items.add(ring(0.0, tube, 0.0, PI / 2, rad, ratio, portal))
+            val n = v.int(sec, "GLOW_COUNT", 22)
+            val size = v.num(sec, "GLOW_SIZE", 3.2)
+            val alpha = v.num(sec, "GLOW_ALPHA", .5).toFloat()
+            for (i in 0 until n) {
+                val a = (i.toDouble() / max(1, n)) * 2 * PI
+                items.add(glow(cos(a) * rad, tube + .3, sin(a) * rad, size, portal, alpha))
+            }
+            targetY = 0.5f; dist = (rad * 4.0).toFloat()
+        }
+        "hole" -> {
+            val br = v.num("Simulation", "HOLE_RADIUS", 1.6)
+            val bh = v.num("Simulation", "HOLE_HEIGHT", 1.4)
+            items.add(sphere(0.0, bh, 0.0, br, floatArrayOf(.01f, .01f, .01f)))
+            val cols = listOf(v.color("pursuer", 0xff1e10), v.color("ember", 0xff2a1a), v.color("purple", 0x883cdb))
+            var biggest = 6.0
+            for (i in 0..2) {
+                val size = v.num("Visuals.BlackHole", "RING_SIZE[$i]", doubleArrayOf(10.0, 13.0, 17.0)[i])
+                val alpha = v.num("Visuals.BlackHole", "RING_ALPHA[$i]", doubleArrayOf(.16, .11, .07)[i]).toFloat()
+                biggest = max(biggest, size)
+                items.add(SceneItem(MESH_QUAD, doubleArrayOf(0.0, bh, 0.0), doubleArrayOf(1.2, 0.0, .35), doubleArrayOf(size, size, 1.0), cols[i], alpha * 3f, MODE_RING, additive = true))
+            }
+            targetY = bh.toFloat(); dist = (biggest * 2.4).toFloat()
+        }
+        "lights" -> {
+            val sec = "Visuals.ForestLights"
+            val h = v.num(sec, "HEIGHT", 4.2)
+            val lowA = v.num(sec, "ALPHA_LOW", .66).toFloat()
+            val highA = v.num(sec, "ALPHA_HIGH", .14).toFloat()
+            items.add(glow(-16.0, h, -34.0, v.num(sec, "SIZE_FIRST", 24.0), v.color("green", 0x24d975), lowA))
+            items.add(glow(18.0, h, -42.0, v.num(sec, "SIZE_SIDE", 20.0), v.color("purple", 0x883cdb), lowA))
+            items.add(glow(0.0, h + 14, -52.0, v.num(sec, "SIZE_HIGH", 30.0), v.color("lavender", 0xc8b8e0), highA))
+            targetY = (h + 4).toFloat(); dist = 46f
+        }
+        "atmos" -> {
+            val pol = "Visuals.Pollen"
+            val mist = "Visuals.Mist"
+            val pollen = v.color("pollen", 0xd3d5a0)
+            val base = v.num(pol, "GLOW_SIZE_BASE", .34)
+            val gain = v.num(pol, "GLOW_SIZE_GAIN", .22)
+            val ga = v.num(pol, "GLOW_ALPHA", .7).toFloat()
+            val cb = v.num(pol, "CORE_SIZE_BASE", .11)
+            val cg = v.num(pol, "CORE_SIZE_GAIN", .07)
+            val ca = v.num(pol, "CORE_ALPHA_NIGHT", .45).toFloat()
+            for (i in 0 until 140) {
+                val x = (rnd(i.toDouble(), 1.0) - .5) * 22
+                val y = .3 + rnd(i.toDouble(), 2.0) * 7
+                val z = (rnd(i.toDouble(), 3.0) - .5) * 22 - 4
+                val k = rnd(i.toDouble(), 4.0)
+                items.add(glow(x, y, z, base + gain * k, pollen, ga * .6f))
+                items.add(glow(x, y, z, cb + cg * k, v.color("pollenWarm", 0xd9bd88), ca, additive = false))
+            }
+            val cnt = v.int(mist, "COUNT", 4)
+            val mc = v.color("dayFogLight", 0x58bd8c)
+            for (i in 0 until cnt) {
+                val w = v.num(mist, "WIDTH_BASE", 14.0) + i * v.num(mist, "WIDTH_STEP", 3.0)
+                val d = v.num(mist, "DISTANCE_FIRST", 10.0) + i * v.num(mist, "DISTANCE_STEP", 6.0)
+                val lift = v.num(mist, "LIFT", .7) + i * v.num(mist, "LIFT_STEP", .15)
+                items.add(SceneItem(MESH_QUAD, doubleArrayOf(0.0, lift + v.num(mist, "HEIGHT", 3.2) / 2, -d), doubleArrayOf(0.0, 0.0, 0.0), doubleArrayOf(w, v.num(mist, "HEIGHT", 3.2), 1.0), mc, (v.num(mist, "ALPHA", .07) * 4).toFloat(), MODE_GLOW, additive = false, billboard = true))
+            }
+            targetY = 2.5f; dist = 24f
+        }
+        "tree" -> { targetY = 10f; dist = 38f }
+        else -> { targetY = 3f; dist = 30f }
+    }
+    return SceneSpec(kind, items, targetY, dist, fog)
+}

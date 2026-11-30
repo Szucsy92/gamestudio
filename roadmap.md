@@ -44,6 +44,7 @@
 - [x] Motor 1. lépés: számkereső, katalógus (elemek/csoportok/sorok), repo ZIP, csúszkák, Változások, módosított ZIP mentése; tesztek a TS kimenetével (golden)
 - [x] Motor 2. lépés: fa-háló, fa-szerkesztő, háromszög-optimalizáló (natív), golden tesztekkel
 - [x] 3D nézet (OpenGL ES) a fákhoz
-- [ ] Motor 3. lépés: a többi elem jelenete (kapuk, fekete lyuk, power-up, világ)
+- [x] Játékelem-alapú katalógus (minden szám a hozzá tartozó elem alatt), keresés, szabad kamera, jelenetek a gömbökhöz, ereklyékhez, kapukhoz, nap kapuhoz, fekete lyukhoz, erdei fényekhez, pollenhez/párához
+- [ ] Pontosabb jelenetek (az ég, a talaj és a fények valódi shaderei szerint), elemenkénti magyar sorcímkék
 - [ ] Motor 4. lépés: elemző/törlőmotor, törlő gombok, visszavonás
 

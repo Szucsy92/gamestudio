@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -30,11 +31,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import hu.gamestudio.app.AppGraph
-import hu.gamestudio.app.studio.ElementDef
+import hu.gamestudio.app.studio.GameElement
 import hu.gamestudio.app.studio.Group
 import hu.gamestudio.app.studio.Literal
 import hu.gamestudio.app.studio.Model
@@ -46,6 +52,7 @@ import hu.gamestudio.app.studio.countChanged
 import hu.gamestudio.app.studio.formatLiteral
 import hu.gamestudio.app.studio.labelIndex
 import hu.gamestudio.app.studio.rowChanged
+import hu.gamestudio.app.studio.snippetFor
 import hu.gamestudio.app.studio.treeChangedCount
 import hu.gamestudio.app.studio.valueOf
 import java.math.BigDecimal
@@ -56,19 +63,19 @@ import kotlin.math.roundToLong
 
 // ---- az elemek fiókja: lenyíló csoportok és csúszkás sorok
 
-private sealed interface Item {
+internal sealed interface Item {
     val key: String
 }
 
-private class Head(val group: Group, val depth: Int, val isOpen: Boolean, val changed: Int) : Item {
+internal class Head(val group: Group, val depth: Int, val isOpen: Boolean, val changed: Int) : Item {
     override val key get() = "h:${group.id}"
 }
 
-private class RowItem(val group: Group, val row: StudioRow) : Item {
+internal class RowItem(val group: Group, val row: StudioRow) : Item {
     override val key get() = "r:${group.id}:${row.key}"
 }
 
-private fun flatten(model: Model, edits: Map<String, Double>, groups: List<Group>, open: Set<String>, depth: Int, out: MutableList<Item>) {
+internal fun flatten(model: Model, edits: Map<String, Double>, groups: List<Group>, open: Set<String>, depth: Int, out: MutableList<Item>) {
     for (g in groups) {
         val isOpen = g.id in open
         out.add(Head(g, depth, isOpen, countChanged(model, edits, g)))
@@ -79,13 +86,13 @@ private fun flatten(model: Model, edits: Map<String, Double>, groups: List<Group
 }
 
 @Composable
-internal fun ElementPanel(model: Model, el: ElementDef, edits: Map<String, Double>, store: StudioStore) {
+internal fun ElementPanel(model: Model, el: GameElement, edits: Map<String, Double>, store: StudioStore) {
     if (el.id == "trees") {
-        TreePanel(model, store)
+        TreePanel(model, store, el.groups, edits)
         return
     }
     // Elsőre az első csoport nyitva (a Fák és a Kód elemnél nem: ott sok a csoport).
-    var open by remember(el.id) { mutableStateOf<Set<String>>(if (el.id == "trees" || el.id == "code") emptySet<String>() else setOfNotNull(el.groups.firstOrNull()?.id)) }
+    var open by remember(el.id) { mutableStateOf<Set<String>>(setOfNotNull(el.groups.firstOrNull()?.id)) }
     val items = remember(el.id, open, edits, model) {
         val out = ArrayList<Item>()
         flatten(model, edits, el.groups, open, 0, out)
@@ -112,7 +119,7 @@ internal fun ElementPanel(model: Model, el: ElementDef, edits: Map<String, Doubl
 }
 
 @Composable
-private fun GroupHeader(h: Head, onToggle: () -> Unit) {
+internal fun GroupHeader(h: Head, onToggle: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClick = onToggle).padding(start = (h.depth * 12).dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -126,7 +133,7 @@ private fun GroupHeader(h: Head, onToggle: () -> Unit) {
 }
 
 @Composable
-private fun RowView(model: Model, row: StudioRow, edits: Map<String, Double>, store: StudioStore) {
+internal fun RowView(model: Model, row: StudioRow, edits: Map<String, Double>, store: StudioStore) {
     when (row.kind) {
         "bool" -> BoolRow(model, row, edits, store)
         "color" -> HexColorRow(model, row, edits, store)
@@ -137,11 +144,28 @@ private fun RowView(model: Model, row: StudioRow, edits: Map<String, Double>, st
 
 @Composable
 private fun RowLabel(model: Model, row: StudioRow, modifier: Modifier) {
-    val ref = remember(row.key, model) { codeRef(model, row) }
+    val lit = remember(row.key, model) { model.lits[row.ids[0]] }
+    val ref = remember(row.key, model) { if (row.code) null else codeRef(model, row) }
+    val snip = remember(row.key, model) {
+        if (!row.code || lit == null) null else model.files[lit.file]?.let { snippetFor(it.src, lit, 64) }
+    }
     Column(modifier) {
         Text(row.label, color = Palette.text, fontSize = 14.sp)
-        if (row.hint != null) Text(row.hint, color = Palette.muted, fontSize = 11.sp)
+        if (row.hint != null) Text(row.hint, color = Palette.muted, fontSize = 11.sp, maxLines = 2)
         if (ref != null) Text(ref.where + " · " + ref.name, color = Palette.muted, fontSize = 11.sp, maxLines = 1)
+        if (snip != null && lit != null) {
+            Text(
+                buildAnnotatedString {
+                    append(snip.before)
+                    pushStyle(SpanStyle(color = Palette.accent, fontWeight = FontWeight.Bold))
+                    append(snip.text)
+                    pop()
+                    append(snip.after)
+                },
+                color = Palette.muted, fontSize = 10.sp, fontFamily = FontFamily.Monospace, maxLines = 1,
+            )
+            Text(lit.file.substringAfterLast('/') + ":" + lit.line, color = Palette.muted, fontSize = 10.sp)
+        }
     }
 }
 
@@ -288,6 +312,53 @@ internal fun ChangesPanel(graph: AppGraph) {
                     Text("${l.file.substringAfterLast('/')}:${l.line} · ${l.raw} → ${formatLiteral(l, v)}", color = Palette.muted, fontSize = 11.sp)
                 }
                 RevertButton(true) { store.revert(listOf(l.id)) }
+            }
+        }
+    }
+}
+
+// ---- Keresés: minden számban, elemtől függetlenül
+
+@Composable
+internal fun SearchPanel(model: Model, catalog: List<GameElement>, edits: Map<String, Double>, store: StudioStore) {
+    var query by remember { mutableStateOf("") }
+    // a keresett szöveg az elem nevében, a csoport (kódszakasz) nevében, a címkében, a megjegyzésben és a kódsorban is lehet
+    val results = remember(query, catalog, model) {
+        val q = query.trim().lowercase()
+        if (q.length < 2) emptyList()
+        else {
+            val out = ArrayList<Triple<GameElement, Group, StudioRow>>()
+            outer@ for (el in catalog) for (g in el.groups) for (r in g.rows) {
+                val lit = model.lits[r.ids[0]]
+                val line = lit?.let { l -> model.files[l.file]?.let { f -> snippetFor(f.src, l, 80).let { s -> s.before + s.text + s.after } } } ?: ""
+                if (el.label.lowercase().contains(q) || g.label.lowercase().contains(q) || r.label.lowercase().contains(q) || (r.hint?.lowercase()?.contains(q) == true) || line.lowercase().contains(q)) {
+                    out.add(Triple(el, g, r))
+                    if (out.size >= 120) break@outer
+                }
+            }
+            out
+        }
+    }
+    LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp)) {
+        item(key = "q") {
+            Column {
+                Text("Keresés", color = Palette.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                BasicTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    singleLine = true,
+                    textStyle = TextStyle(color = Palette.text, fontSize = 15.sp),
+                    cursorBrush = SolidColor(Palette.accent),
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(12.dp)).border(1.dp, Palette.border, RoundedCornerShape(12.dp)).padding(horizontal = 14.dp, vertical = 12.dp),
+                    decorationBox = { inner -> if (query.isEmpty()) Text("név, kód vagy megjegyzés (pl. glow, alpha, fog, SPEED)", color = Palette.muted, fontSize = 14.sp); inner() },
+                )
+                Text(if (query.trim().length < 2) "Írj legalább két betűt." else "${results.size}${if (results.size >= 120) "+" else ""} találat", color = Palette.muted, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp, bottom = 4.dp))
+            }
+        }
+        items(results, key = { "s:${it.third.key}" }) { (el, g, r) ->
+            Column(Modifier.padding(vertical = 2.dp)) {
+                Text(el.short + " › " + g.label.substringBeforeLast(" · "), color = Palette.accent, fontSize = 10.sp, maxLines = 1)
+                RowView(model, r, edits, store)
             }
         }
     }

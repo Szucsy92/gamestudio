@@ -528,8 +528,10 @@ private val KDOC_STRIP_RE = Regex("^/\\*\\*?|\\*/$|^\\*")
 private val LINE_COMMENT_RE = Regex("^\\s*//\\s*(.+)$")
 
 /** A literál sorának záró `//` megjegyzése, vagy az utasítás fölötti KDoc. */
-fun hintFor(src: String, line: Int, stmtLine: Int): String? {
-    val lines = src.split("\n")
+fun hintFor(src: String, line: Int, stmtLine: Int): String? = hintForLines(src.split("\n"), line, stmtLine)
+
+/** Ugyanaz, előre felbontott sorokkal (több ezer híváshoz gyors). */
+fun hintForLines(lines: List<String>, line: Int, stmtLine: Int): String? {
     val own = lines.getOrElse(line - 1) { "" }
     val tc = TRAIL_COMMENT_RE.find(own.replace(STRING_RE, "\"\""))
     if (tc != null) return tc.groupValues[1].trim()

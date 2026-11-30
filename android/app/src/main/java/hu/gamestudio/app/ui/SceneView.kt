@@ -13,6 +13,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
 import hu.gamestudio.app.studio.BuildOptions
 import hu.gamestudio.app.studio.MAX_VERTICES
+import hu.gamestudio.app.studio.MESH_DISC
+import hu.gamestudio.app.studio.MESH_QUAD
+import hu.gamestudio.app.studio.MESH_SPHERE
+import hu.gamestudio.app.studio.MESH_TORUS
+import hu.gamestudio.app.studio.MODE_GLOW
+import hu.gamestudio.app.studio.MODE_RING
+import hu.gamestudio.app.studio.SceneItem
+import hu.gamestudio.app.studio.SceneSpec
 import hu.gamestudio.app.studio.TREE_GROUND
 import hu.gamestudio.app.studio.TreeMesh
 import hu.gamestudio.app.studio.TreeParams
@@ -26,43 +34,56 @@ import javax.microedition.khronos.opengles.GL10
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.sin
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
- * A 3D nézet: OpenGL ES 2 felület, amely a teljes képernyőt kitölti (a rendszersávok alatt is). Egy ujj forgat,
- * két ujj (csíptetés) közelít. A munkaasztal által takart sáv fölé tolja a képet, hogy a fa a szabad részen maradjon.
+ * A 3D nézet: OpenGL ES 2 felület, amely a teljes képernyőt kitölti (a rendszersávok alatt is). Egy ujj forgat (a talaj
+ * alá is: lentről is látszik a jelenet), két ujj közelít és eltol. A munkaasztal által takart sáv fölé tolja a képet.
+ * `tree`: a Fák jelenetéhez épített fa; `spec`: a többi elem jelenete (fénypontok, gyűrűk, gömbök).
  */
 @Composable
-fun SceneView(params: TreeParams?, species: Int, shape: Int, soilBottom: Boolean, bottomInsetPx: Int, modifier: Modifier = Modifier) {
-    // A háló építése háttérszálon fut; csúszka mozgatásakor az előző, még futó számítás eredménye eldobódik.
-    val mesh by produceState<TreeMesh?>(null, params, species, shape, soilBottom) {
-        value = if (params == null) null else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { buildTree(params, species, shape, BuildOptions(soilBottom = soilBottom)) }
+fun SceneView(spec: SceneSpec, params: TreeParams?, species: Int, shape: Int, soilBottom: Boolean, bottomInsetPx: Int, resetKey: Int, modifier: Modifier = Modifier) {
+    // A fa építése háttérszálon fut; csúszka mozgatásakor az előző, még futó számítás eredménye eldobódik.
+    val mesh by produceState<TreeMesh?>(null, params, species, shape, soilBottom, spec.kind) {
+        value = if (params == null || spec.kind != "tree") null else withContext(Dispatchers.Default) { buildTree(params, species, shape, BuildOptions(soilBottom = soilBottom)) }
     }
     val current = mesh
     AndroidView(
         modifier = modifier,
         factory = { ctx -> GlView(ctx) },
         update = { v ->
-            v.setMesh(current)
+            v.setScene(spec, current)
             v.setInset(bottomInsetPx)
+            v.resetIfChanged(resetKey)
         },
     )
 }
 
-private class Payload(val pos: FloatBuffer, val nor: FloatBuffer, val uv: FloatBuffer, val idx: ShortBuffer, val count: Int, val topY: Float)
+private class Buf(val pos: FloatBuffer, val nor: FloatBuffer, val uv: FloatBuffer, val idx: ShortBuffer, val count: Int)
 
 private fun floats(a: FloatArray): FloatBuffer = ByteBuffer.allocateDirect(a.size * 4).order(ByteOrder.nativeOrder()).asFloatBuffer().apply { put(a); position(0) }
+
+private fun buf(pos: FloatArray, nor: FloatArray, uv: FloatArray, idx: ShortArray): Buf {
+    val ib = ByteBuffer.allocateDirect(idx.size * 2).order(ByteOrder.nativeOrder()).asShortBuffer()
+    ib.put(idx); ib.position(0)
+    return Buf(floats(pos), floats(nor), floats(uv), ib, idx.size)
+}
 
 private class GlView(ctx: Context) : GLSurfaceView(ctx) {
     private val renderer = SceneRenderer()
     private val scale = ScaleGestureDetector(ctx, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
         override fun onScale(d: ScaleGestureDetector): Boolean {
-            renderer.dist = (renderer.dist / d.scaleFactor).coerceIn(6f, 140f)
+            renderer.dist = (renderer.dist / d.scaleFactor).coerceIn(1.5f, 220f)
             requestRender()
             return true
         }
     })
     private var lastX = 0f
     private var lastY = 0f
+    private var lastMidX = 0f
+    private var lastMidY = 0f
+    private var resetSeen = 0
 
     init {
         setEGLContextClientVersion(2)
@@ -70,19 +91,21 @@ private class GlView(ctx: Context) : GLSurfaceView(ctx) {
         renderMode = RENDERMODE_WHEN_DIRTY
     }
 
-    fun setMesh(m: TreeMesh?) {
-        if (renderer.sourceMesh === m) return
-        renderer.sourceMesh = m
-        // a fa a talajszinttől (TREE_GROUND) épül: a talaj legyen y = 0
-        val payload = if (m == null || m.vertexCount > MAX_VERTICES) null else {
-            val pos = m.pos.copyOf()
-            for (i in 0 until pos.size / 3) pos[i * 3 + 1] = pos[i * 3 + 1] - TREE_GROUND.toFloat()
-            val idx = ByteBuffer.allocateDirect(m.idx.size * 2).order(ByteOrder.nativeOrder()).asShortBuffer()
-            for (v in m.idx) idx.put(v.toShort())
-            idx.position(0)
-            Payload(floats(pos), floats(m.nor), floats(m.uv), idx, m.idx.size, (m.topY - TREE_GROUND).toFloat())
+    fun setScene(spec: SceneSpec, m: TreeMesh?) {
+        val first = renderer.spec == null
+        val kindChanged = renderer.spec?.kind != spec.kind
+        renderer.spec = spec
+        if (renderer.sourceMesh !== m) {
+            renderer.sourceMesh = m
+            // a fa a talajszinttől (TREE_GROUND) épül: a talaj legyen y = 0
+            renderer.tree = if (m == null || m.vertexCount > MAX_VERTICES) null else {
+                val pos = m.pos.copyOf()
+                for (i in 0 until pos.size / 3) pos[i * 3 + 1] = pos[i * 3 + 1] - TREE_GROUND.toFloat()
+                buf(pos, m.nor, m.uv, ShortArray(m.idx.size) { m.idx[it].toShort() })
+            }
+            if (m != null && kindChanged.not()) renderer.treeTop = (m.topY - TREE_GROUND).toFloat()
         }
-        renderer.payload = payload
+        if (first || kindChanged) renderer.frame(spec, m)
         requestRender()
     }
 
@@ -92,14 +115,28 @@ private class GlView(ctx: Context) : GLSurfaceView(ctx) {
         requestRender()
     }
 
+    fun resetIfChanged(key: Int) {
+        if (key == resetSeen) return
+        resetSeen = key
+        renderer.spec?.let { renderer.frame(it, renderer.sourceMesh) }
+        requestRender()
+    }
+
     override fun onTouchEvent(e: MotionEvent): Boolean {
         scale.onTouchEvent(e)
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> { lastX = e.x; lastY = e.y }
+            MotionEvent.ACTION_POINTER_DOWN -> { lastMidX = (e.getX(0) + e.getX(1)) / 2; lastMidY = (e.getY(0) + e.getY(1)) / 2 }
             MotionEvent.ACTION_MOVE -> if (e.pointerCount == 1 && !scale.isInProgress) {
                 renderer.yaw -= (e.x - lastX) * 0.4f
-                renderer.pitch = (renderer.pitch + (e.y - lastY) * 0.3f).coerceIn(-10f, 80f)
+                renderer.pitch = (renderer.pitch + (e.y - lastY) * 0.3f).coerceIn(-89f, 89f)
                 lastX = e.x; lastY = e.y
+                requestRender()
+            } else if (e.pointerCount >= 2) {
+                val mx = (e.getX(0) + e.getX(1)) / 2
+                val my = (e.getY(0) + e.getY(1)) / 2
+                renderer.pan(mx - lastMidX, my - lastMidY, height)
+                lastMidX = mx; lastMidY = my
                 requestRender()
             }
             MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_UP -> { lastX = e.x; lastY = e.y }
@@ -109,12 +146,17 @@ private class GlView(ctx: Context) : GLSurfaceView(ctx) {
 }
 
 private class SceneRenderer : GLSurfaceView.Renderer {
-    @Volatile var payload: Payload? = null
+    @Volatile var spec: SceneSpec? = null
+    @Volatile var tree: Buf? = null
     @Volatile var sourceMesh: TreeMesh? = null
+    @Volatile var treeTop = 20f
     @Volatile var insetPx = 0
     @Volatile var yaw = 25f
     @Volatile var pitch = 12f
     @Volatile var dist = 38f
+    @Volatile var tx = 0f
+    @Volatile var ty = 10f
+    @Volatile var tz = 0f
 
     private var width = 1
     private var height = 1
@@ -122,26 +164,63 @@ private class SceneRenderer : GLSurfaceView.Renderer {
     private var aPos = 0
     private var aNor = 0
     private var aUv = 0
-    private var uMvp = 0
+    private var uVp = 0
+    private var uModel = 0
     private var uColor = 0
+    private var uAlpha = 0
+    private var uMode = 0
+    private var uEmis = 0
     private var uEye = 0
-    private var ground: Payload? = null
+    private var uFog = 0
+    private var sphere: Buf? = null
+    private var quad: Buf? = null
+    private var ground: Buf? = null
+    private val tori = HashMap<Int, Buf>()
     private val proj = FloatArray(16)
     private val view = FloatArray(16)
     private val shift = FloatArray(16)
     private val pv = FloatArray(16)
-    private val mvp = FloatArray(16)
+    private val vp = FloatArray(16)
+    private val model = FloatArray(16)
+    private val tmp = FloatArray(16)
+    private val camOffset = floatArrayOf(0f, 0f, 0f)
+
+    /** Alapnézet a jelenethez: a kamera a jelenet közepére néz, a távolság a jelenet méretéhez igazodik. */
+    fun frame(s: SceneSpec, m: TreeMesh?) {
+        tx = 0f; tz = 0f
+        if (s.kind == "tree" && m != null) {
+            treeTop = (m.topY - TREE_GROUND).toFloat()
+            ty = treeTop * 0.45f; dist = max(20f, treeTop * 1.7f)
+        } else { ty = s.targetY; dist = s.dist }
+    }
+
+    /** Két ujjas eltolás: a kamera síkjában viszi a célpontot. */
+    fun pan(dx: Float, dy: Float, viewH: Int) {
+        val k = dist * 1.1f / max(1, viewH)
+        val yawR = Math.toRadians(yaw.toDouble())
+        tx -= (cos(yawR) * dx * k).toFloat()
+        tz += (sin(yawR) * dx * k).toFloat()
+        ty = (ty + dy * k).coerceAtLeast(-5f)
+    }
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         program = link(VERTEX, FRAGMENT)
         aPos = GLES20.glGetAttribLocation(program, "aPos")
         aNor = GLES20.glGetAttribLocation(program, "aNor")
         aUv = GLES20.glGetAttribLocation(program, "aUv")
-        uMvp = GLES20.glGetUniformLocation(program, "uMvp")
+        uVp = GLES20.glGetUniformLocation(program, "uVp")
+        uModel = GLES20.glGetUniformLocation(program, "uModel")
         uColor = GLES20.glGetUniformLocation(program, "uColor")
+        uAlpha = GLES20.glGetUniformLocation(program, "uAlpha")
+        uMode = GLES20.glGetUniformLocation(program, "uMode")
+        uEmis = GLES20.glGetUniformLocation(program, "uEmis")
         uEye = GLES20.glGetUniformLocation(program, "uEye")
+        uFog = GLES20.glGetUniformLocation(program, "uFog")
         GLES20.glEnable(GLES20.GL_DEPTH_TEST)
-        ground = disc(60f, 48)
+        sphere = makeSphere(24, 16)
+        quad = makeQuad()
+        ground = makeDisc(90f, 64)
+        tori.clear()
     }
 
     override fun onSurfaceChanged(gl: GL10?, w: Int, h: Int) {
@@ -150,43 +229,141 @@ private class SceneRenderer : GLSurfaceView.Renderer {
     }
 
     override fun onDrawFrame(gl: GL10?) {
-        GLES20.glClearColor(FOG[0], FOG[1], FOG[2], 1f)
+        val s = spec
+        val fog = s?.fog ?: floatArrayOf(0.56f, 0.66f, 0.55f)
+        GLES20.glClearColor(fog[0], fog[1], fog[2], 1f)
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
-        val p = payload
-        val topY = p?.topY ?: 20f
-        val target = topY * 0.45f
         val yawR = Math.toRadians(yaw.toDouble()); val pitchR = Math.toRadians(pitch.toDouble())
-        val ex = (dist * cos(pitchR) * sin(yawR)).toFloat()
-        val ey = (target + dist * sin(pitchR)).toFloat()
-        val ez = (dist * cos(pitchR) * cos(yawR)).toFloat()
-        Matrix.perspectiveM(proj, 0, 40f, width.toFloat() / height, 0.5f, 400f)
+        val ex = tx + (dist * cos(pitchR) * sin(yawR)).toFloat()
+        val ey = ty + (dist * sin(pitchR)).toFloat()
+        val ez = tz + (dist * cos(pitchR) * cos(yawR)).toFloat()
+        Matrix.perspectiveM(proj, 0, 40f, width.toFloat() / height, 0.2f, 600f)
         // a munkaasztal által takart sáv fölé tolja a képet (NDC-ben felfelé)
         Matrix.setIdentityM(shift, 0)
         Matrix.translateM(shift, 0, 0f, insetPx.toFloat() / height, 0f)
         Matrix.multiplyMM(pv, 0, shift, 0, proj, 0)
-        Matrix.setLookAtM(view, 0, ex, ey, ez, 0f, target, 0f, 0f, 1f, 0f)
-        Matrix.multiplyMM(mvp, 0, pv, 0, view, 0)
+        Matrix.setLookAtM(view, 0, ex, ey, ez, tx, ty, tz, 0f, 1f, 0f)
+        Matrix.multiplyMM(vp, 0, pv, 0, view, 0)
 
         GLES20.glUseProgram(program)
-        GLES20.glUniformMatrix4fv(uMvp, 1, false, mvp, 0)
+        GLES20.glUniformMatrix4fv(uVp, 1, false, vp, 0)
         GLES20.glUniform3f(uEye, ex, ey, ez)
-        ground?.let { draw(it, SOIL) }
-        if (p != null) draw(p, BARK)
+        GLES20.glUniform3f(uFog, fog[0], fog[1], fog[2])
+        GLES20.glDisable(GLES20.GL_BLEND)
+        GLES20.glDepthMask(true)
+
+        // talaj: csak felülről látszik, így a talaj alá is be lehet nézni
+        GLES20.glEnable(GLES20.GL_CULL_FACE)
+        Matrix.setIdentityM(model, 0)
+        drawBuf(ground, model, SOIL, 1f, 0, 0f)
+        GLES20.glDisable(GLES20.GL_CULL_FACE)
+        val t = tree
+        if (t != null) drawBuf(t, model, BARK, 1f, 3, 0f)
+
+        if (s == null) return
+        // átlátszatlanok először, utána a áttetszők messzebbről közelebb
+        val opaque = s.items.filter { !it.additive && it.alpha >= 0.99f && it.mode != MODE_GLOW && it.mode != MODE_RING }
+        for (it in opaque) drawItem(it, ex, ey, ez)
+        val translucent = s.items.filter { it !in opaque }.sortedByDescending { d2(it, ex, ey, ez) }
+        GLES20.glEnable(GLES20.GL_BLEND)
+        GLES20.glDepthMask(false)
+        for (it in translucent) {
+            if (it.additive) GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE) else GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+            drawItem(it, ex, ey, ez)
+        }
+        GLES20.glDepthMask(true)
+        GLES20.glDisable(GLES20.GL_BLEND)
     }
 
-    private fun draw(m: Payload, color: FloatArray) {
+    private fun d2(i: SceneItem, ex: Float, ey: Float, ez: Float): Double {
+        val dx = i.pos[0] - ex; val dy = i.pos[1] - ey; val dz = i.pos[2] - ez
+        return dx * dx + dy * dy + dz * dz
+    }
+
+    private fun drawItem(i: SceneItem, ex: Float, ey: Float, ez: Float) {
+        val b = when (i.mesh) {
+            MESH_SPHERE -> sphere
+            MESH_QUAD -> quad
+            MESH_DISC -> unitDisc()
+            MESH_TORUS -> torusFor(i.ratio)
+            else -> null
+        } ?: return
+        if (i.billboard) {
+            // a kamera jobb és felfelé vektora a nézeti mátrix soraiból
+            Matrix.setIdentityM(model, 0)
+            val sx = i.scale[0].toFloat(); val sy = i.scale[1].toFloat()
+            model[0] = view[0] * sx; model[1] = view[4] * sx; model[2] = view[8] * sx
+            model[4] = view[1] * sy; model[5] = view[5] * sy; model[6] = view[9] * sy
+            model[8] = view[2]; model[9] = view[6]; model[10] = view[10]
+            model[12] = i.pos[0].toFloat(); model[13] = i.pos[1].toFloat(); model[14] = i.pos[2].toFloat()
+        } else {
+            Matrix.setIdentityM(model, 0)
+            Matrix.translateM(model, 0, i.pos[0].toFloat(), i.pos[1].toFloat(), i.pos[2].toFloat())
+            Matrix.rotateM(model, 0, Math.toDegrees(i.rot[0]).toFloat(), 1f, 0f, 0f)
+            Matrix.rotateM(model, 0, Math.toDegrees(i.rot[1]).toFloat(), 0f, 1f, 0f)
+            Matrix.rotateM(model, 0, Math.toDegrees(i.rot[2]).toFloat(), 0f, 0f, 1f)
+            Matrix.scaleM(model, 0, i.scale[0].toFloat(), i.scale[1].toFloat(), i.scale[2].toFloat())
+        }
+        val mode = when (i.mode) { MODE_GLOW -> 1; MODE_RING -> 2; else -> 0 }
+        drawBuf(b, model, i.color, i.alpha, mode, i.emissive)
+    }
+
+    private fun drawBuf(b: Buf?, m: FloatArray, color: FloatArray, alpha: Float, mode: Int, emissive: Float) {
+        if (b == null) return
+        GLES20.glUniformMatrix4fv(uModel, 1, false, m, 0)
         GLES20.glUniform3f(uColor, color[0], color[1], color[2])
+        GLES20.glUniform1f(uAlpha, alpha)
+        GLES20.glUniform1f(uMode, mode.toFloat())
+        GLES20.glUniform1f(uEmis, emissive)
         GLES20.glEnableVertexAttribArray(aPos); GLES20.glEnableVertexAttribArray(aNor); GLES20.glEnableVertexAttribArray(aUv)
-        m.pos.position(0); m.nor.position(0); m.uv.position(0); m.idx.position(0)
-        GLES20.glVertexAttribPointer(aPos, 3, GLES20.GL_FLOAT, false, 12, m.pos)
-        GLES20.glVertexAttribPointer(aNor, 3, GLES20.GL_FLOAT, false, 12, m.nor)
-        GLES20.glVertexAttribPointer(aUv, 2, GLES20.GL_FLOAT, false, 8, m.uv)
-        GLES20.glDrawElements(GLES20.GL_TRIANGLES, m.count, GLES20.GL_UNSIGNED_SHORT, m.idx)
+        b.pos.position(0); b.nor.position(0); b.uv.position(0); b.idx.position(0)
+        GLES20.glVertexAttribPointer(aPos, 3, GLES20.GL_FLOAT, false, 12, b.pos)
+        GLES20.glVertexAttribPointer(aNor, 3, GLES20.GL_FLOAT, false, 12, b.nor)
+        GLES20.glVertexAttribPointer(aUv, 2, GLES20.GL_FLOAT, false, 8, b.uv)
+        GLES20.glDrawElements(GLES20.GL_TRIANGLES, b.count, GLES20.GL_UNSIGNED_SHORT, b.idx)
         GLES20.glDisableVertexAttribArray(aPos); GLES20.glDisableVertexAttribArray(aNor); GLES20.glDisableVertexAttribArray(aUv)
     }
 
-    /** Talajkorong a fa alatt (y = 0). */
-    private fun disc(radius: Float, segments: Int): Payload {
+    private var unit: Buf? = null
+    private fun unitDisc(): Buf = unit ?: makeDisc(1f, 48).also { unit = it }
+
+    private fun torusFor(ratio: Float): Buf {
+        val key = (ratio * 100000).toInt()
+        return tori.getOrPut(key) { makeTorus(1f, max(0.002f, ratio), 48, 12) }
+    }
+
+    // ---- alakzatok
+
+    private fun makeSphere(seg: Int, rings: Int): Buf {
+        val pos = FloatArray((seg + 1) * (rings + 1) * 3)
+        val uv = FloatArray((seg + 1) * (rings + 1) * 2)
+        var n = 0
+        for (r in 0..rings) for (s in 0..seg) {
+            val th = Math.PI * r / rings; val ph = 2 * Math.PI * s / seg
+            pos[n * 3] = (sin(th) * cos(ph)).toFloat(); pos[n * 3 + 1] = cos(th).toFloat(); pos[n * 3 + 2] = (sin(th) * sin(ph)).toFloat()
+            uv[n * 2] = s.toFloat() / seg; uv[n * 2 + 1] = r.toFloat() / rings
+            n++
+        }
+        val idx = ShortArray(seg * rings * 6)
+        var k = 0
+        for (r in 0 until rings) for (s in 0 until seg) {
+            val a = r * (seg + 1) + s; val b = a + seg + 1
+            idx[k++] = a.toShort(); idx[k++] = b.toShort(); idx[k++] = (a + 1).toShort()
+            idx[k++] = (a + 1).toShort(); idx[k++] = b.toShort(); idx[k++] = (b + 1).toShort()
+        }
+        return buf(pos, pos.copyOf(), uv, idx)
+    }
+
+    /** Egységnyi négyzet az XY síkban (a fénypontok és gyűrűk alapja). */
+    private fun makeQuad(): Buf {
+        val pos = floatArrayOf(-.5f, -.5f, 0f, .5f, -.5f, 0f, .5f, .5f, 0f, -.5f, .5f, 0f)
+        val nor = floatArrayOf(0f, 0f, 1f, 0f, 0f, 1f, 0f, 0f, 1f, 0f, 0f, 1f)
+        val uv = floatArrayOf(0f, 0f, 1f, 0f, 1f, 1f, 0f, 1f)
+        return buf(pos, nor, uv, shortArrayOf(0, 1, 2, 0, 2, 3))
+    }
+
+    /** Korong az XZ síkban, felfelé néző (CCW felülről). */
+    private fun makeDisc(radius: Float, segments: Int): Buf {
         val pos = FloatArray((segments + 2) * 3)
         val nor = FloatArray((segments + 2) * 3)
         val uv = FloatArray((segments + 2) * 2)
@@ -195,10 +372,33 @@ private class SceneRenderer : GLSurfaceView.Renderer {
             pos[(i + 1) * 3] = (cos(a) * radius).toFloat(); pos[(i + 1) * 3 + 2] = (sin(a) * radius).toFloat()
         }
         for (i in 0 until segments + 2) nor[i * 3 + 1] = 1f
-        val idx = ByteBuffer.allocateDirect(segments * 3 * 2).order(ByteOrder.nativeOrder()).asShortBuffer()
-        for (i in 0 until segments) { idx.put(0.toShort()); idx.put((i + 2).toShort()); idx.put((i + 1).toShort()) }
-        idx.position(0)
-        return Payload(floats(pos), floats(nor), floats(uv), idx, segments * 3, 0f)
+        val idx = ShortArray(segments * 3)
+        for (i in 0 until segments) { idx[i * 3] = 0; idx[i * 3 + 1] = (i + 2).toShort(); idx[i * 3 + 2] = (i + 1).toShort() }
+        return buf(pos, nor, uv, idx)
+    }
+
+    /** Gyűrű az XY síkban: R a gyűrű, r a cső sugara. */
+    private fun makeTorus(R: Float, r: Float, seg: Int, tube: Int): Buf {
+        val n = (seg + 1) * (tube + 1)
+        val pos = FloatArray(n * 3); val nor = FloatArray(n * 3); val uv = FloatArray(n * 2)
+        var k = 0
+        for (i in 0..seg) for (j in 0..tube) {
+            val u = 2 * Math.PI * i / seg; val v = 2 * Math.PI * j / tube
+            val cx = cos(u).toFloat(); val cy = sin(u).toFloat()
+            val cv = cos(v).toFloat(); val sv = sin(v).toFloat()
+            pos[k * 3] = (R + r * cv) * cx; pos[k * 3 + 1] = (R + r * cv) * cy; pos[k * 3 + 2] = r * sv
+            nor[k * 3] = cv * cx; nor[k * 3 + 1] = cv * cy; nor[k * 3 + 2] = sv
+            uv[k * 2] = i.toFloat() / seg; uv[k * 2 + 1] = j.toFloat() / tube
+            k++
+        }
+        val idx = ShortArray(seg * tube * 6)
+        var m = 0
+        for (i in 0 until seg) for (j in 0 until tube) {
+            val a = i * (tube + 1) + j; val b = a + tube + 1
+            idx[m++] = a.toShort(); idx[m++] = b.toShort(); idx[m++] = (a + 1).toShort()
+            idx[m++] = (a + 1).toShort(); idx[m++] = b.toShort(); idx[m++] = (b + 1).toShort()
+        }
+        return buf(pos, nor, uv, idx)
     }
 
     private fun link(vs: String, fs: String): Int {
@@ -216,12 +416,12 @@ private class SceneRenderer : GLSurfaceView.Renderer {
     }
 
     private companion object {
-        val FOG = floatArrayOf(0.56f, 0.66f, 0.55f)
         val BARK = floatArrayOf(0.42f, 0.30f, 0.20f)
-        val SOIL = floatArrayOf(0.20f, 0.16f, 0.12f)
+        val SOIL = floatArrayOf(0.20f, 0.17f, 0.13f)
 
         const val VERTEX = """
-            uniform mat4 uMvp;
+            uniform mat4 uVp;
+            uniform mat4 uModel;
             attribute vec3 aPos;
             attribute vec3 aNor;
             attribute vec2 aUv;
@@ -229,10 +429,11 @@ private class SceneRenderer : GLSurfaceView.Renderer {
             varying vec3 vW;
             varying vec2 vUv;
             void main() {
-                vN = aNor;
-                vW = aPos;
+                vec4 w = uModel * vec4(aPos, 1.0);
+                vW = w.xyz;
+                vN = (uModel * vec4(aNor, 0.0)).xyz;
                 vUv = aUv;
-                gl_Position = uMvp * vec4(aPos, 1.0);
+                gl_Position = uVp * w;
             }
         """
 
@@ -240,19 +441,36 @@ private class SceneRenderer : GLSurfaceView.Renderer {
             precision mediump float;
             uniform vec3 uColor;
             uniform vec3 uEye;
+            uniform vec3 uFog;
+            uniform float uAlpha;
+            uniform float uMode;
+            uniform float uEmis;
             varying vec3 vN;
             varying vec3 vW;
             varying vec2 vUv;
             void main() {
+                if (uMode > 0.5 && uMode < 1.5) {
+                    float d = length(vUv * 2.0 - 1.0);
+                    float a = pow(max(1.0 - d, 0.0), 2.0);
+                    gl_FragColor = vec4(uColor, a * uAlpha);
+                    return;
+                }
+                if (uMode > 1.5 && uMode < 2.5) {
+                    float d = length(vUv * 2.0 - 1.0);
+                    float a = smoothstep(0.5, 0.72, d) * (1.0 - smoothstep(0.8, 1.0, d));
+                    gl_FragColor = vec4(uColor, a * uAlpha);
+                    return;
+                }
                 vec3 n = normalize(vN);
                 vec3 sunDir = normalize(vec3(0.45, 0.8, 0.35));
                 float ndl = max(dot(n, sunDir), 0.0);
                 vec3 amb = mix(vec3(0.16, 0.14, 0.12), vec3(0.42, 0.50, 0.46), n.y * 0.5 + 0.5);
-                float streak = 0.86 + 0.14 * sin(vUv.x * 190.0) * sin(vUv.y * 46.0 + vUv.x * 22.0);
-                vec3 col = uColor * streak * (amb + vec3(1.0, 0.92, 0.78) * ndl * 0.85);
-                float d = length(vW - uEye);
-                float f = 1.0 - exp(-d * 0.012);
-                gl_FragColor = vec4(mix(col, vec3(0.56, 0.66, 0.55), f), 1.0);
+                float streak = 1.0;
+                if (uMode > 2.5) streak = 0.86 + 0.14 * sin(vUv.x * 190.0) * sin(vUv.y * 46.0 + vUv.x * 22.0);
+                vec3 col = uColor * streak * (amb + vec3(1.0, 0.92, 0.78) * ndl * 0.85) + uColor * uEmis;
+                float dd = length(vW - uEye);
+                float f = 1.0 - exp(-dd * 0.008);
+                gl_FragColor = vec4(mix(col, uFog, f), uAlpha);
             }
         """
     }

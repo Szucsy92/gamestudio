@@ -32,6 +32,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import hu.gamestudio.app.studio.BuildOptions
+import hu.gamestudio.app.studio.Group
 import hu.gamestudio.app.studio.LOD_KEYS
 import hu.gamestudio.app.studio.Model
 import hu.gamestudio.app.studio.PARAM_GROUPS
@@ -73,13 +74,14 @@ private fun fmtInt(n: Double) = n.roundToInt().toString().reversed().chunked(3).
  * A fa a teljes képernyős 3D nézetben látszik, és minden csúszkára azonnal frissül.
  */
 @Composable
-internal fun TreePanel(model: Model, store: StudioStore) {
+internal fun TreePanel(model: Model, store: StudioStore, extraGroups: List<Group>, edits: Map<String, Double>) {
     val tree = model.tree
     val species by store.species.collectAsState()
     val active by store.activeSpecies.collectAsState()
     val shape by store.shape.collectAsState()
     val busy by store.busy.collectAsState()
     var open by remember { mutableStateOf(setOf<String>()) }
+    var openExtra by remember { mutableStateOf(setOf<String>()) }
     val p = species[active]
     val base = tree.species[active]
 
@@ -114,6 +116,11 @@ internal fun TreePanel(model: Model, store: StudioStore) {
         out
     }
 
+    val extra = remember(openExtra, edits, extraGroups, model) {
+        val out = ArrayList<Item>()
+        flatten(model, edits, extraGroups, openExtra, 0, out)
+        out
+    }
     LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp)) {
         item(key = "head") {
             Column {
@@ -145,6 +152,15 @@ internal fun TreePanel(model: Model, store: StudioStore) {
                     if (item.changed > 0) Text("${item.changed}", color = Palette.bg, fontSize = 11.sp, modifier = Modifier.clip(RoundedCornerShape(50)).background(Palette.accent).padding(horizontal = 7.dp, vertical = 1.dp))
                 }
                 is TParam -> ParamRow(item.spec, p[item.spec.key], base[item.spec.key], onChange = { store.setParam(active, item.spec.key, it) })
+            }
+        }
+        if (extra.isNotEmpty()) {
+            item(key = "extra-title") { Text("További számok a fák kódjában", color = Palette.muted, fontSize = 12.sp, modifier = Modifier.padding(top = 16.dp, bottom = 4.dp)) }
+            items(extra, key = { "x" + it.key }) { item ->
+                when (item) {
+                    is Head -> GroupHeader(item) { openExtra = if (item.group.id in openExtra) openExtra - item.group.id else openExtra + item.group.id }
+                    is RowItem -> RowView(model, item.row, edits, store)
+                }
             }
         }
     }
