@@ -100,6 +100,7 @@ fun StudioScreen(graph: AppGraph) {
     var shaderId by remember { mutableStateOf<String?>(null) }
     // A shader-nézet – az elemek jeleneteihez hasonlóan – a fiók bezárása után is megmarad, amíg egy elem fülét nem nyitod meg.
     var showShader by remember { mutableStateOf(false) }
+    var realShaders by remember { mutableStateOf(true) }
     LaunchedEffect(open) { if (open == "shader") showShader = true else if (open?.startsWith("el:") == true) showShader = false }
     val shaderOv = remember { mutableStateMapOf<String, Float>() }
     var shaderStatus by remember { mutableStateOf<ShaderStatus?>(null) }
@@ -125,12 +126,15 @@ fun StudioScreen(graph: AppGraph) {
         if (model != null && shaderProg != null) {
             ShaderView(shaderProg, shaderOv.toMap(), onStatus = { shaderStatus = it }, onTap = { open = null }, modifier = Modifier.fillMaxSize(), bottomInsetPx = benchH, resetKey = resetKey)
         } else if (model != null) {
-            SceneView(spec, if (tree != null && tree.found) species[active] else null, active, shape, tree?.soilBottom ?: false, benchH, resetKey, Modifier.fillMaxSize(), onTap = { open = null })
+            SceneView(spec, if (tree != null && tree.found) species[active] else null, active, shape, tree?.soilBottom ?: false, benchH, resetKey, Modifier.fillMaxSize(), onTap = { open = null }, shaders = shaders, realShaders = realShaders)
         } else {
             Viewport(Modifier.fillMaxSize(), onTap = { open = null })
         }
         if (model != null) {
-            Box(Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(12.dp)) { DockChip("Nézet ⟲", selected = false, onClick = { resetKey++ }) }
+            Row(Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (shaderProg == null) DockChip(if (realShaders) "Valódi shader ✓" else "Egyszerű nézet", selected = realShaders, onClick = { realShaders = !realShaders })
+                DockChip("Nézet ⟲", selected = false, onClick = { resetKey++ })
+            }
         }
         Column(Modifier.align(Alignment.TopStart).statusBarsPadding().padding(16.dp)) {
             Text("GameStudio", color = Palette.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)

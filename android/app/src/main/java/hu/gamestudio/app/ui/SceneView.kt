@@ -21,6 +21,8 @@ import hu.gamestudio.app.studio.MESH_QUAD
 import hu.gamestudio.app.studio.MESH_SPHERE
 import hu.gamestudio.app.studio.MESH_TORUS
 import hu.gamestudio.app.studio.MODE_GLOW
+import hu.gamestudio.app.studio.MODE_LIT
+import hu.gamestudio.app.studio.ShaderProgram
 import hu.gamestudio.app.studio.MODE_RING
 import hu.gamestudio.app.studio.SceneItem
 import hu.gamestudio.app.studio.SceneSpec
@@ -47,7 +49,7 @@ import kotlinx.coroutines.withContext
  * `tree`: a Fák jelenetéhez épített fa; `spec`: a többi elem jelenete (fénypontok, gyűrűk, gömbök).
  */
 @Composable
-fun SceneView(spec: SceneSpec, params: TreeParams?, species: Int, shape: Int, soilBottom: Boolean, bottomInsetPx: Int, resetKey: Int, modifier: Modifier = Modifier, onTap: () -> Unit = {}) {
+fun SceneView(spec: SceneSpec, params: TreeParams?, species: Int, shape: Int, soilBottom: Boolean, bottomInsetPx: Int, resetKey: Int, modifier: Modifier = Modifier, onTap: () -> Unit = {}, shaders: List<ShaderProgram> = emptyList(), realShaders: Boolean = true) {
     // A fa építése háttérszálon fut; csúszka mozgatásakor az előző, még futó számítás eredménye eldobódik.
     val mesh by produceState<TreeMesh?>(null, params, species, shape, soilBottom, spec.kind) {
         value = if (params == null || spec.kind != "tree") null else try {
@@ -63,6 +65,7 @@ fun SceneView(spec: SceneSpec, params: TreeParams?, species: Int, shape: Int, so
             v.setInset(bottomInsetPx)
             v.resetIfChanged(resetKey)
             v.onTap = onTap
+            v.setShaders(shaders, realShaders)
         },
     )
 }
@@ -100,9 +103,17 @@ private class GlView(ctx: Context) : GLSurfaceView(ctx) {
     private var tapOk = false
 
     init {
-        setEGLContextClientVersion(2)
+        setEGLContextClientVersion(3)
         setRenderer(renderer)
         renderMode = RENDERMODE_WHEN_DIRTY
+    }
+
+    /** A repó valódi shaderei (a játékbeli kinézethez); `real = false` esetén az egyszerű beépített rajzolás. */
+    fun setShaders(list: List<ShaderProgram>, real: Boolean) {
+        if (renderer.shaders === list && renderer.realOn == real) return
+        renderer.shaders = list
+        renderer.realOn = real
+        requestRender()
     }
 
     fun setScene(spec: SceneSpec, m: TreeMesh?) {
@@ -201,6 +212,17 @@ private class SceneRenderer : GLSurfaceView.Renderer {
     private var quad: Buf? = null
     private var ground: Buf? = null
     private val tori = HashMap<Int, Buf>()
+    @Volatile var shaders: List<ShaderProgram> = emptyList()
+    @Volatile var realOn = true
+    private var lit: RepoProgram? = null
+    private var sprite: RepoProgram? = null
+    private var litSrc: ShaderProgram? = null
+    private var spriteSrc: ShaderProgram? = null
+    private var lastList: List<ShaderProgram>? = null
+    private var lastReal = true
+    private var softTex = 0
+    private val invVp = FloatArray(16)
+    private val rpMat = RpMaterial()
     private val proj = FloatArray(16)
     private val view = FloatArray(16)
     private val shift = FloatArray(16)
@@ -229,6 +251,8 @@ private class SceneRenderer : GLSurfaceView.Renderer {
     }
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
+        // új felület = a régi GL-objektumok elvesztek: a valódi shaderek újraépülnek
+        lit = null; sprite = null; litSrc = null; spriteSrc = null; lastList = null; softTex = 0
         program = link(VERTEX, FRAGMENT)
         aPos = GLES20.glGetAttribLocation(program, "aPos")
         aNor = GLES20.glGetAttribLocation(program, "aNor")
@@ -277,6 +301,7 @@ private class SceneRenderer : GLSurfaceView.Renderer {
         Matrix.setLookAtM(view, 0, ex, ey, ez, tx, ty, tz, 0f, 1f, 0f)
         Matrix.multiplyMM(vp, 0, pv, 0, view, 0)
 
+        try { prepareRepo(fog, ex, ey, ez) } catch (t: Throwable) { lit = null; sprite = null; litSrc = null; spriteSrc = null; CrashLog.record("valódi shader", t) }
         GLES20.glUseProgram(program)
         GLES20.glUniformMatrix4fv(uVp, 1, false, vp, 0)
         GLES20.glUniform3f(uEye, ex, ey, ez)
@@ -338,8 +363,98 @@ private class SceneRenderer : GLSurfaceView.Renderer {
             Matrix.rotateM(model, 0, Math.toDegrees(i.rot[2]).toFloat(), 0f, 0f, 1f)
             Matrix.scaleM(model, 0, i.scale[0].toFloat(), i.scale[1].toFloat(), i.scale[2].toFloat())
         }
+        if (drawReal(i, b, model)) return
         val mode = when (i.mode) { MODE_GLOW -> 1; MODE_RING -> 2; else -> 0 }
         drawBuf(b, model, i.color, i.alpha, mode, i.emissive)
+    }
+
+    // ---- a repó valódi shaderei
+
+    private fun sameSrc(a: ShaderProgram?, b: ShaderProgram?): Boolean = a != null && b != null && (a === b || (a.vs == b.vs && a.fs == b.fs))
+
+    /** A "lit" (hálós, példány-mátrixos) és a "sprite" (kamera felé néző fénypont) shader kiválasztása a repó shaderei közül. */
+    private fun pickLit(list: List<ShaderProgram>): ShaderProgram? {
+        val c = list.filter { it.vs.contains("iA") && it.vs.contains("aNor") && it.fs.contains("uColor") && it.fs.contains("uAlpha") }
+        return c.firstOrNull { it.id.contains("lit", ignoreCase = true) } ?: c.firstOrNull()
+    }
+
+    private fun pickSprite(list: List<ShaderProgram>): ShaderProgram? {
+        val c = list.filter { it.vs.contains("gl_VertexID") && it.vs.contains("aSize") && it.vs.contains("aCol") && it.fs.contains("uTex") }
+        return c.firstOrNull { it.id.contains("sprite", ignoreCase = true) } ?: c.firstOrNull()
+    }
+
+    private fun buildRepo(src: ShaderProgram, unitBase: Int): RepoProgram? {
+        val p = RepoProgram(src, unitBase)
+        if (p.build()) return p
+        CrashLog.live.value = "Valódi shader (" + src.id + "): " + (p.error ?: "nem fordítható")
+        return null
+    }
+
+    private fun ensureRepo() {
+        val list = shaders
+        val on = realOn
+        if (list === lastList && on == lastReal) return
+        lastList = list; lastReal = on
+        val wantLit = if (on) pickLit(list) else null
+        val wantSprite = if (on) pickSprite(list) else null
+        if (!sameSrc(wantLit, litSrc)) {
+            lit?.release(); lit = null; litSrc = wantLit
+            if (wantLit != null) lit = buildRepo(wantLit, 0)
+        }
+        if (!sameSrc(wantSprite, spriteSrc)) {
+            sprite?.release(); sprite = null; spriteSrc = wantSprite
+            if (wantSprite != null) sprite = buildRepo(wantSprite, 8)
+        }
+    }
+
+    private fun prepareRepo(fog: FloatArray, ex: Float, ey: Float, ez: Float) {
+        ensureRepo()
+        val lp = lit
+        val sp = sprite
+        if (lp == null && sp == null) return
+        if (softTex == 0) softTex = rpSoftTexture()
+        if (!Matrix.invertM(invVp, 0, vp, 0)) Matrix.setIdentityM(invVp, 0)
+        val frame = RpFrame(vp, view, proj, invVp, floatArrayOf(ex, ey, ez), fog, (SystemClock.uptimeMillis() - t0) / 1000.0, width, height)
+        lp?.beginFrame(frame, softTex)
+        sp?.beginFrame(frame, softTex)
+    }
+
+    /** Igaz, ha az elemet a repó valódi shadere rajzolta ki (gömb/gyűrű/korong: lit; fénypont: sprite). */
+    private fun drawReal(i: SceneItem, b: Buf, model: FloatArray): Boolean {
+        if (!realOn) return false
+        val m = rpMat
+        if (i.mode == MODE_LIT && (i.mesh == MESH_SPHERE || i.mesh == MESH_TORUS || i.mesh == MESH_DISC)) {
+            val p = lit ?: return false
+            m.color = i.color
+            m.emissive = i.emissive * 3f
+            m.alpha = i.alpha
+            m.rough = if (i.alpha < 0.99f) 0.2f else 0.6f
+            m.mode = if (i.additive) 2 else 0
+            m.fogOn = 1f
+            val cull = i.alpha < 0.99f && i.mesh == MESH_SPHERE
+            GLES20.glUseProgram(p.id)
+            p.setMaterial(m)
+            // a beépített gömb-háló körüljárása fordított, ezért a külső (hozzánk eső) lapok megtartásához az "elülsőt" vágjuk
+            if (cull) { GLES20.glEnable(GLES20.GL_CULL_FACE); GLES20.glCullFace(GLES20.GL_FRONT) }
+            b.pos.position(0); b.nor.position(0); b.uv.position(0); b.idx.position(0)
+            p.drawLit(b.pos, b.nor, b.uv, b.idx, b.count, model)
+            if (cull) { GLES20.glDisable(GLES20.GL_CULL_FACE); GLES20.glCullFace(GLES20.GL_BACK) }
+            GLES20.glUseProgram(program)
+            return true
+        }
+        if (i.mode == MODE_GLOW && i.mesh == MESH_QUAD && i.billboard) {
+            val p = sprite ?: return false
+            m.fogOn = 0f
+            GLES20.glUseProgram(p.id)
+            p.setMaterial(m)
+            p.drawSprite(
+                i.pos[0].toFloat(), i.pos[1].toFloat(), i.pos[2].toFloat(), i.scale[0].toFloat(), i.scale[1].toFloat(),
+                i.color[0], i.color[1], i.color[2], i.alpha,
+            )
+            GLES20.glUseProgram(program)
+            return true
+        }
+        return false
     }
 
     private fun drawBuf(b: Buf?, m: FloatArray, color: FloatArray, alpha: Float, mode: Int, emissive: Float) {
