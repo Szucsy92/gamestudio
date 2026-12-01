@@ -176,7 +176,7 @@ fun buildScene(kind: String, v: SceneValues): SceneSpec {
             // a Követő mód vörös gömbje: ugyanaz a gömb ember színnel, enyhén lebegve (y = magasság + sin(t · 1,7) · 0,1)
             val ember = v.color("ember", 0xff2a1a)
             val fx = 1.5 * 2.4
-            val fa = Anim(1.7, 0.1, 0.0)
+            val fa = Anim(bobSpeed = bobS, bobAmp = bobA)
             items.add(glow(fx, haloH, 0.0, haloSize, ember, haloAlpha).moving(fa))
             items.add(sphere(fx, h, 0.0, size, ember, alpha, emi, "follow").moving(fa))
             targetY = 1.2f; dist = 9.5f
@@ -248,7 +248,10 @@ fun buildScene(kind: String, v: SceneValues): SceneSpec {
             val size = v.num(sec, "GLOW_SIZE", 3.2)
             val alpha = v.num(sec, "GLOW_ALPHA", .5).toFloat()
             // a játék: alfa · (1 + sin(t · 1,3 + n · 1,9) · GLOW_PULSE): lassan lélegzik
-            val pa = Anim(alphaSpeed = 1.3, alphaAmp = v.num(sec, "GLOW_PULSE", .15))
+            val pa = Anim(
+                alphaSpeed = v.cur("gate.veilSpeed") ?: 0.0,
+                alphaAmp = v.cur("gate.veilAmt") ?: 0.0,
+            )
             for (i in 0 until n) {
                 val a = (i.toDouble() / max(1, n)) * 2 * PI
                 items.add(glow(cos(a) * rad, cy + sin(a) * rad, 0.0, size, c, alpha).moving(pa))
@@ -265,7 +268,10 @@ fun buildScene(kind: String, v: SceneValues): SceneSpec {
             val holeR = rad - rim * tube
             items.add(SceneItem(MESH_DISC, doubleArrayOf(0.0, .03, 0.0), doubleArrayOf(0.0, 0.0, 0.0), doubleArrayOf(holeR, 1.0, holeR), dim(portal, .25f), .95f, MODE_LIT))
             items.add(ring(0.0, tube, 0.0, PI / 2, rad, ratio, portal, tag = "basic"))
-            val pa = Anim(alphaSpeed = 1.3, alphaAmp = v.num(sec, "GLOW_PULSE", .15))
+            val pa = Anim(
+                alphaSpeed = v.cur("gate.veilSpeed") ?: 0.0,
+                alphaAmp = v.cur("gate.veilAmt") ?: 0.0,
+            )
             val n = v.int(sec, "GLOW_COUNT", 22)
             val size = v.num(sec, "GLOW_SIZE", 3.2)
             val alpha = v.num(sec, "GLOW_ALPHA", .5).toFloat()
@@ -282,12 +288,15 @@ fun buildScene(kind: String, v: SceneValues): SceneSpec {
             val bob = Anim(bobSpeed = v.cur("hole.bobS") ?: 0.0, bobAmp = v.cur("hole.bobA") ?: 0.0)
             items.add(sphere(0.0, bh, 0.0, br, floatArrayOf(0f, 0f, 0f), 1f, 0f, "basic").moving(bob))
             val cols = listOf(v.color("pursuer", 0xff1e10), v.color("ember", 0xff2a1a), v.color("purple", 0x883cdb))
+            val spin = v.cur("hole.spin") ?: 0.0
+            val spinFall = v.cur("hole.spinFall") ?: 0.0
             var biggest = 6.0
             for (i in 0..2) {
                 val size = v.num("Visuals.BlackHole", "RING_SIZE[$i]", doubleArrayOf(10.0, 13.0, 17.0)[i])
                 val alpha = v.num("Visuals.BlackHole", "RING_ALPHA[$i]", doubleArrayOf(.16, .11, .07)[i]).toFloat()
                 biggest = max(biggest, size)
-                items.add(SceneItem(MESH_QUAD, doubleArrayOf(0.0, bh, 0.0), doubleArrayOf(1.2, 0.0, .35), doubleArrayOf(size, size, 1.0), cols[i], alpha, MODE_RING, additive = true).moving(Anim(bob.bobSpeed, bob.bobAmp, bob.bobPhase, spinZ = (.9 - i * .28) * (if (i % 2 == 1) -1 else 1))))
+                val ringSpin = spin - size * spinFall
+                items.add(SceneItem(MESH_QUAD, doubleArrayOf(0.0, bh, 0.0), doubleArrayOf(1.2, 0.0, .35), doubleArrayOf(size, size, 1.0), cols[i], alpha, MODE_RING, additive = true).moving(Anim(bob.bobSpeed, bob.bobAmp, bob.bobPhase, spinZ = ringSpin)))
             }
             targetY = bh.toFloat(); dist = (biggest * 2.4).toFloat()
         }
