@@ -102,7 +102,7 @@ class SceneSpec(
     val fog: FloatArray,
 ) {
     /** Van-e benne mozgó elem: ilyenkor a nézet folyamatosan rajzol. */
-    val animated: Boolean = items.any { it.anim != null }
+    val animated: Boolean = items.any { it.anim?.active == true }
 }
 
 /** Az értékek forrása: a repó névvel adott értékei a szerkesztésekkel; modell nélkül a kód szerinti alapértékek. */
