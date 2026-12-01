@@ -28,6 +28,8 @@ internal class RpMaterial {
     var rough = 0.9f
     var mode = 0
     var fogOn = 1f
+    /** További, név szerinti float uniformok (pl. glow, fade, steps az orb shadernek). */
+    val extra = HashMap<String, Float>()
 }
 
 /**
@@ -51,10 +53,71 @@ internal fun pickLitProgram(list: List<ShaderProgram>): ShaderProgram? {
     return c.firstOrNull { it.id.contains("lit", ignoreCase = true) } ?: c.firstOrNull()
 }
 
+/** Az "orb" (átlátszó gömb, belül hullámzó fátyollal) shader: példány-mátrixos, `uSteps` és `uFade` uniformmal. */
+internal fun pickOrbProgram(list: List<ShaderProgram>): ShaderProgram? {
+    val c = list.filter { it.vs.contains("iA") && it.fs.contains("uSteps") && it.fs.contains("uFade") && it.fs.contains("uColor") }
+    return c.firstOrNull { it.id.contains("orb", ignoreCase = true) } ?: c.firstOrNull()
+}
+
 /** A "sprite" (kamera felé néző fénypont) shader kiválasztása. */
 internal fun pickSpriteProgram(list: List<ShaderProgram>): ShaderProgram? {
     val c = list.filter { it.vs.contains("gl_VertexID") && it.vs.contains("aSize") && it.vs.contains("aCol") && it.fs.contains("uTex") }
     return c.firstOrNull { it.id.contains("sprite", ignoreCase = true) } ?: c.firstOrNull()
+}
+
+private fun rpRnd(i: Double, k: Double): Double {
+    val v = kotlin.math.sin(i * 127.1 + k * 311.7) * 43758.5453
+    return v - kotlin.math.floor(v)
+}
+
+/** A fekete lyuk fátyol-textúrája (a játék `GlUtil.ringTexture()`-je): sugaras gyűrű, sötét ívekkel szaggatva. */
+internal fun rpRingTexture(): Int {
+    val size = 256
+    val c = size / 2f
+    val stops = floatArrayOf(0f, .4f, .66f, .8f, 1f)
+    val al = floatArrayOf(0f, 0f, .55f, .22f, 0f)
+    val a = FloatArray(size * size)
+    for (y in 0 until size) for (x in 0 until size) {
+        val d = hypot(x + 0.5f - c, y + 0.5f - c) / c
+        var v = 0f
+        if (d < 1f) {
+            var k = 0
+            while (k < 3 && d > stops[k + 1]) k++
+            val t = (d - stops[k]) / (stops[k + 1] - stops[k])
+            v = al[k] + (al[k + 1] - al[k]) * t
+        }
+        a[y * size + x] = v
+    }
+    val twoPi = 2 * Math.PI
+    for (k in 0 until 14) {
+        val a0 = rpRnd(k.toDouble(), 61.0) * twoPi
+        val len = .3 + rpRnd(k.toDouble(), 62.0) * .9
+        val sa = (.12 + rpRnd(k.toDouble(), 63.0) * .2).toFloat()
+        val w = (14 + rpRnd(k.toDouble(), 64.0) * 30).toFloat()
+        val r = c * (.55f + rpRnd(k.toDouble(), 65.0).toFloat() * .3f)
+        for (y in 0 until size) for (x in 0 until size) {
+            val dx = x + 0.5f - c
+            val dy = y + 0.5f - c
+            if (kotlin.math.abs(hypot(dx, dy) - r) >= w / 2) continue
+            var rel = (kotlin.math.atan2(dy.toDouble(), dx.toDouble()) - a0) % twoPi
+            if (rel < 0) rel += twoPi
+            if (rel < len) a[y * size + x] *= (1f - sa)
+        }
+    }
+    val buf = ByteBuffer.allocateDirect(size * size * 4)
+    for (i in a.indices) {
+        buf.put(255.toByte()); buf.put(255.toByte()); buf.put(255.toByte()); buf.put((a[i] * 255f).toInt().coerceIn(0, 255).toByte())
+    }
+    buf.position(0)
+    val id = IntArray(1)
+    GLES20.glGenTextures(1, id, 0)
+    GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, id[0])
+    GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, size, size, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, buf)
+    GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+    GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+    GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+    GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+    return id[0]
 }
 
 /** Puha, kör alakú fényfolt-textúra (az alfa csatornában), a fénypont-shaderek `uTex`-éhez. */
@@ -97,6 +160,8 @@ internal class RepoProgram(val source: ShaderProgram, private val unitBase: Int)
     private var locMode = -1
     private var locFogOn = -1
     private var locModel = -1
+    private val floatLocs = HashMap<String, Int>()
+    private val samplerSlot = HashMap<String, Int>()
     private var locVp = -1
     private var hasInstance = false
     private val frameVp = FloatArray(16)
@@ -135,6 +200,7 @@ internal class RepoProgram(val source: ShaderProgram, private val unitBase: Int)
             us.add(RpUniform(name, base, type[0], size[0], loc))
             val k = base.removePrefix("u").lowercase()
             val single = size[0] == 1
+            if (type[0] == GLES20.GL_FLOAT && single) floatLocs[k] = loc
             when {
                 type[0] == GLES20.GL_FLOAT_MAT4 && single && (k == "model" || k == "m" || k == "world" || k == "modelmatrix") -> locModel = loc
                 type[0] == GLES20.GL_FLOAT_MAT4 && single && k.contains("vp") && !k.contains("inv") && !k.contains("light") && locVp < 0 -> locVp = loc
@@ -194,7 +260,7 @@ internal class RepoProgram(val source: ShaderProgram, private val unitBase: Int)
         when (u.type) {
             GLES20.GL_FLOAT -> {
                 if (u.size > 1) { GLES20.glUniform1fv(u.loc, u.size, FloatArray(u.size), 0); return }
-                val v = if (n == "time") (f.time % 1000.0).toFloat() else uniformDefault(u.base)?.getOrNull(0) ?: 0f
+                val v = if (n == "time" || n == "t") (f.time % 1000.0).toFloat() else uniformDefault(u.base)?.getOrNull(0) ?: 0f
                 GLES20.glUniform1f(u.loc, v)
             }
             GLES20.GL_FLOAT_VEC2 -> {
@@ -234,6 +300,7 @@ internal class RepoProgram(val source: ShaderProgram, private val unitBase: Int)
             GLES20.GL_SAMPLER_2D -> {
                 if (u.size > 1) return
                 val slot = unitBase + unit[0]++
+                samplerSlot[n] = slot
                 GLES20.glActiveTexture(GLES20.GL_TEXTURE0 + slot)
                 GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tex)
                 GLES20.glUniform1i(u.loc, slot)
@@ -241,6 +308,14 @@ internal class RepoProgram(val source: ShaderProgram, private val unitBase: Int)
             // árnyéktérkép-mintavételező: üres egységre mutat, hogy ne ütközzön a sima textúrákkal
             0x8B62 -> GLES20.glUniform1i(u.loc, 15)
         }
+    }
+
+    /** Egy sampler átmeneti átkötése másik textúrára (pl. a fátyol-textúra a `uTex`-re), a következő képkockáig vagy visszakötésig. */
+    fun bindSampler(name: String, tex: Int) {
+        val s = samplerSlot[name] ?: return
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0 + s)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tex)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
     }
 
     // ---- elemenként: az anyag
@@ -253,6 +328,7 @@ internal class RepoProgram(val source: ShaderProgram, private val unitBase: Int)
         if (locRough >= 0) GLES20.glUniform1f(locRough, m.rough)
         if (locMode >= 0) GLES20.glUniform1i(locMode, m.mode)
         if (locFogOn >= 0) GLES20.glUniform1f(locFogOn, m.fogOn)
+        for ((k, v) in m.extra) { val l = floatLocs[k]; if (l != null) GLES20.glUniform1f(l, v) }
     }
 
     private fun const4(loc: Int, a: Float, b: Float, c: Float, d: Float) {

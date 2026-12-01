@@ -121,7 +121,7 @@ private class GlView(ctx: Context) : GLSurfaceView(ctx) {
     /** Mozgó elemnél vagy idő-animált (power-up) shadernél folyamatosan rajzol, különben csak változáskor. */
     private fun updateMode() {
         val s = renderer.spec ?: return
-        val timed = renderer.powerup != null && renderer.realOn && s.items.any { it.tag == "powerup" }
+        val timed = renderer.realOn && s.items.any { it.tag == "powerup" || it.tag == "follow" }
         val want = if (s.animated || timed) RENDERMODE_CONTINUOUSLY else RENDERMODE_WHEN_DIRTY
         if (renderMode != want) renderMode = want
     }
@@ -234,6 +234,7 @@ private class SceneRenderer : GLSurfaceView.Renderer {
     private var lastList: List<ShaderProgram>? = null
     private var lastReal = true
     private var softTex = 0
+    private var ringTex = 0
     private val invVp = FloatArray(16)
     private val rpMat = RpMaterial()
     private val proj = FloatArray(16)
@@ -265,7 +266,7 @@ private class SceneRenderer : GLSurfaceView.Renderer {
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         // új felület = a régi GL-objektumok elvesztek: a valódi shaderek újraépülnek
-        lit = null; sprite = null; orb = null; litSrc = null; spriteSrc = null; orbSrc = null; lastList = null; softTex = 0
+        lit = null; sprite = null; orb = null; litSrc = null; spriteSrc = null; orbSrc = null; lastList = null; softTex = 0; ringTex = 0
         program = link(VERTEX, FRAGMENT)
         aPos = GLES20.glGetAttribLocation(program, "aPos")
         aNor = GLES20.glGetAttribLocation(program, "aNor")
@@ -378,7 +379,7 @@ private class SceneRenderer : GLSurfaceView.Renderer {
         }
         if (drawReal(i, b, model)) return
         val mode = when (i.mode) { MODE_GLOW -> 1; MODE_RING -> 2; else -> 0 }
-        drawBuf(b, model, i.color, i.alpha, mode, i.emissive)
+        drawBuf(b, model, i.color, if (i.mode == MODE_RING) i.alpha * 3f else i.alpha, mode, i.emissive)
     }
 
     // ---- a repó valódi shaderei
@@ -419,7 +420,7 @@ private class SceneRenderer : GLSurfaceView.Renderer {
             sprite?.release(); sprite = null; spriteSrc = wantSprite
             if (wantSprite != null) sprite = buildRepo(wantSprite, 8)
         }
-        val wantOrb = if (on) pu else null
+        val wantOrb = if (on) (pu ?: pickOrbProgram(list)) else null
         if (!sameSrc(wantOrb, orbSrc)) {
             orb?.release(); orb = null; orbSrc = wantOrb
             if (wantOrb != null) orb = buildRepo(wantOrb, 4)
@@ -433,6 +434,7 @@ private class SceneRenderer : GLSurfaceView.Renderer {
         val op = orb
         if (lp == null && sp == null && op == null) return
         if (softTex == 0) softTex = rpSoftTexture()
+        if (ringTex == 0) ringTex = rpRingTexture()
         if (!Matrix.invertM(invVp, 0, vp, 0)) Matrix.setIdentityM(invVp, 0)
         // a játék a színeit lineáris térben számolja és a végén kódolja sRGB-be: a hex-színeket lineárissá váltjuk
         val fogLin = floatArrayOf(lin(fog[0]), lin(fog[1]), lin(fog[2]))
@@ -446,8 +448,9 @@ private class SceneRenderer : GLSurfaceView.Renderer {
     private fun drawReal(i: SceneItem, b: Buf, model: FloatArray): Boolean {
         if (!realOn) return false
         val m = rpMat
+        m.extra.clear()
         // a power-upokhoz a Shader fülön hozzárendelt shader (pl. a plazma-orb), a saját csúcs-shaderével
-        if (i.tag == "powerup" && i.mesh == MESH_SPHERE) {
+        if ((i.tag == "powerup" || i.tag == "follow") && i.mesh == MESH_SPHERE) {
             val p = orb
             if (p != null) {
                 setLin(i.color)
@@ -457,6 +460,10 @@ private class SceneRenderer : GLSurfaceView.Renderer {
                 m.rough = 0.2f
                 m.mode = 0
                 m.fogOn = 1f
+                // a játék: uGlow = EMISSIVE · 0.8, uFade = 1, uSteps = 6 (magas minőség)
+                m.extra["glow"] = i.emissive * 3f * 0.8f
+                m.extra["fade"] = 1f
+                m.extra["steps"] = 6f
                 GLES20.glUseProgram(p.id)
                 p.setMaterial(m)
                 GLES20.glEnable(GLES20.GL_CULL_FACE); GLES20.glCullFace(GLES20.GL_FRONT)
@@ -476,8 +483,10 @@ private class SceneRenderer : GLSurfaceView.Renderer {
             m.emissive = i.emissive * 3f
             m.alpha = i.alpha
             m.rough = if (i.alpha < 0.99f) 0.2f else 0.6f
-            m.mode = if (i.additive) 2 else 0
-            m.fogOn = 1f
+            // "basic": a játék `material(mode = 2, fogOn = 0)` hívása (kapugyűrű, fekete lyuk teste): lapos szín, köd nélkül
+            val basic = i.tag == "basic"
+            m.mode = if (i.additive || basic) 2 else 0
+            m.fogOn = if (basic) 0f else 1f
             val cull = i.alpha < 0.99f && i.mesh == MESH_SPHERE
             GLES20.glUseProgram(p.id)
             p.setMaterial(m)
@@ -486,6 +495,25 @@ private class SceneRenderer : GLSurfaceView.Renderer {
             b.pos.position(0); b.nor.position(0); b.uv.position(0); b.idx.position(0)
             p.drawLit(b.pos, b.nor, b.uv, b.idx, b.count, model)
             if (cull) { GLES20.glDisable(GLES20.GL_CULL_FACE); GLES20.glCullFace(GLES20.GL_BACK) }
+            GLES20.glUseProgram(program)
+            return true
+        }
+        if (i.mode == MODE_RING && i.mesh == MESH_QUAD && ringTex != 0) {
+            // a fekete lyuk fátylai: a lit shader 1-es módja (a `uTex` alfája · uAlpha) a fátyol-textúrával, additívan, köd nélkül
+            val p = lit ?: return false
+            setLin(i.color)
+            m.color = linCol
+            m.emissive = 0f
+            m.alpha = i.alpha
+            m.rough = 0.9f
+            m.mode = 1
+            m.fogOn = 0f
+            GLES20.glUseProgram(p.id)
+            p.setMaterial(m)
+            p.bindSampler("tex", ringTex)
+            b.pos.position(0); b.nor.position(0); b.uv.position(0); b.idx.position(0)
+            p.drawLit(b.pos, b.nor, b.uv, b.idx, b.count, model)
+            p.bindSampler("tex", softTex)
             GLES20.glUseProgram(program)
             return true
         }

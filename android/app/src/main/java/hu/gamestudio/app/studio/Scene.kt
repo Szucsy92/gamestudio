@@ -48,14 +48,23 @@ class SceneItem(
             val ang = o.a0 + t * o.speed
             p = doubleArrayOf(o.cx + cos(ang) * o.r, o.cy + sin(ang) * o.r, o.cz)
         }
+        a.turn?.let { tr ->
+            val ang = tr.a0 + t * tr.speed
+            p = doubleArrayOf(tr.cx + cos(ang) * tr.r, p[1], tr.cz + sin(ang) * tr.r)
+        }
         if (a.bobAmp != 0.0) p = doubleArrayOf(p[0], p[1] + sin(t * a.bobSpeed + a.bobPhase) * a.bobAmp, p[2])
         if (a.pulseAmp != 0.0) {
             val k = 1 + sin(t * a.pulseSpeed + a.pulsePhase) * a.pulseAmp
             sc = doubleArrayOf(scale[0] * k, scale[1] * k, scale[2] * k)
         }
-        return SceneItem(mesh, p, rot, sc, color, alpha, mode, additive, billboard, emissive, ratio, null, tag)
+        val al = if (a.alphaAmp != 0.0) (alpha * (1 + sin(t * a.alphaSpeed + a.alphaPhase) * a.alphaAmp)).toFloat() else alpha
+        val r = if (a.spinZ != 0.0) doubleArrayOf(rot[0], rot[1], rot[2] + t * a.spinZ) else rot
+        return SceneItem(mesh, p, r, sc, color, al, mode, additive, billboard, emissive, ratio, null, tag)
     }
 }
+
+/** Keringés egy vízszintes (XZ) síkú körön a talaj fölött: a közép, a sugár, a kezdőszög és a szögsebesség (rad/s). */
+class Turn(val cx: Double, val cz: Double, val r: Double, val a0: Double, val speed: Double)
 
 /** Keringés egy függőleges (XY) síkú körön: a közép, a sugár, a kezdőszög és a szögsebesség (rad/s). */
 class Orbit(val cx: Double, val cy: Double, val cz: Double, val r: Double, val a0: Double, val speed: Double)
@@ -68,8 +77,15 @@ class Anim(
     val bobSpeed: Double = 0.0, val bobAmp: Double = 0.0, val bobPhase: Double = 0.0,
     val pulseSpeed: Double = 0.0, val pulseAmp: Double = 0.0, val pulsePhase: Double = 0.0,
     val orbit: Orbit? = null,
+    /** Az átlátszóság lüktetése: alfa · (1 + sin(t · sebesség + fázis) · mérték). */
+    val alphaSpeed: Double = 0.0, val alphaAmp: Double = 0.0, val alphaPhase: Double = 0.0,
+    /** Forgás a helyi Z tengely körül (rad/s), pl. a fekete lyuk fátylai. */
+    val spinZ: Double = 0.0,
+    /** Keringés vízszintes körön (a hold-gömbök, a spóraspirál). */
+    val turn: Turn? = null,
 ) {
-    val active: Boolean get() = bobAmp != 0.0 || pulseAmp != 0.0 || orbit != null && orbit.speed != 0.0
+    val active: Boolean get() = bobAmp != 0.0 || pulseAmp != 0.0 || orbit != null && orbit.speed != 0.0 ||
+        alphaAmp != 0.0 || spinZ != 0.0 || turn != null && turn.speed != 0.0
 }
 
 private fun SceneItem.moving(a: Anim?): SceneItem =
@@ -124,8 +140,8 @@ private fun sphere(x: Double, y: Double, z: Double, r: Double, color: FloatArray
 private fun glow(x: Double, y: Double, z: Double, size: Double, color: FloatArray, alpha: Float, additive: Boolean = true) =
     SceneItem(MESH_QUAD, doubleArrayOf(x, y, z), doubleArrayOf(0.0, 0.0, 0.0), doubleArrayOf(size, size, 1.0), color, alpha, MODE_GLOW, additive = additive, billboard = true)
 
-private fun ring(x: Double, y: Double, z: Double, rx: Double, radius: Double, ratio: Double, color: FloatArray, emissive: Float = 0.6f) =
-    SceneItem(MESH_TORUS, doubleArrayOf(x, y, z), doubleArrayOf(rx, 0.0, 0.0), doubleArrayOf(radius, radius, radius), color, 1f, MODE_LIT, emissive = emissive, ratio = ratio.toFloat())
+private fun ring(x: Double, y: Double, z: Double, rx: Double, radius: Double, ratio: Double, color: FloatArray, emissive: Float = 0.6f, tag: String = "") =
+    SceneItem(MESH_TORUS, doubleArrayOf(x, y, z), doubleArrayOf(rx, 0.0, 0.0), doubleArrayOf(radius, radius, radius), color, 1f, MODE_LIT, emissive = emissive, ratio = ratio.toFloat(), tag = tag)
 
 private fun dim(c: FloatArray, k: Float) = floatArrayOf(c[0] * k, c[1] * k, c[2] * k)
 
@@ -152,12 +168,18 @@ fun buildScene(kind: String, v: SceneValues): SceneSpec {
             val pulS = v.cur("orb.pulseS") ?: 0.0
             val pulA = v.cur("orb.pulseA") ?: 0.0
             for ((i, c) in colors.withIndex()) {
-                val x = (i - 1) * 2.4
+                val x = (i - 1.5) * 2.4
                 val a = Anim(bobS, bobA, i * 1.3, pulS, if (size > 0) pulA / size else 0.0, i.toDouble())
                 items.add(glow(x, haloH, 0.0, haloSize, c, haloAlpha).moving(a))
                 items.add(sphere(x, h, 0.0, size, c, alpha, emi, "powerup").moving(a))
             }
-            targetY = 1.2f; dist = 8f
+            // a Követő mód vörös gömbje: ugyanaz a gömb ember színnel, enyhén lebegve (y = magasság + sin(t · 1,7) · 0,1)
+            val ember = v.color("ember", 0xff2a1a)
+            val fx = 1.5 * 2.4
+            val fa = Anim(1.7, 0.1, 0.0)
+            items.add(glow(fx, haloH, 0.0, haloSize, ember, haloAlpha).moving(fa))
+            items.add(sphere(fx, h, 0.0, size, ember, alpha, emi, "follow").moving(fa))
+            targetY = 1.2f; dist = 9.5f
         }
         "relic" -> {
             val sec = "Visuals.Relic"
@@ -168,10 +190,12 @@ fun buildScene(kind: String, v: SceneValues): SceneSpec {
             val size = v.num(sec, "SPIRAL_SIZE", .46)
             val alpha = v.num(sec, "SPIRAL_ALPHA", .8).toFloat()
             val half = max(1, n / 2)
+            val spin = v.num(sec, "SPIRAL_SPIN", .35)
             for (arm in 0..1) for (i in 0 until half) {
                 val t = (i + 1.0) / half
                 val a = arm * PI + t * turns * 2 * PI
-                items.add(glow(-6 + cos(a) * rad * t, 1.2, sin(a) * rad * t, size, secret, alpha))
+                // a spirálkarok lassan forognak a középpont körül (SPIRAL_SPIN rad/s)
+                items.add(glow(-6 + cos(a) * rad * t, 1.2, sin(a) * rad * t, size, secret, alpha).moving(Anim(turn = Turn(-6.0, 0.0, rad * t, a, spin))))
             }
             val trio = listOf(v.color("spiralTrio[0]", 0xff6bd6), v.color("spiralTrio[1]", 0x6bffe1), v.color("spiralTrio[2]", 0xffd36b))
             val trioSize = v.num(sec, "TRIO_SIZE", .7)
@@ -179,7 +203,7 @@ fun buildScene(kind: String, v: SceneValues): SceneSpec {
             for ((i, c) in trio.withIndex()) {
                 val t = .35 + i * .25
                 val a = i * 2.1 + t * turns * 2 * PI
-                items.add(glow(-6 + cos(a) * rad * t, 1.4, sin(a) * rad * t, trioSize, c, trioAlpha))
+                items.add(glow(-6 + cos(a) * rad * t, 1.4, sin(a) * rad * t, trioSize, c, trioAlpha).moving(Anim(turn = Turn(-6.0, 0.0, rad * t, a, spin))))
             }
             val fc = v.int(sec, "FAIRY_COUNT", 6)
             val fr = v.num(sec, "FAIRY_RADIUS", 2.3)
@@ -187,12 +211,17 @@ fun buildScene(kind: String, v: SceneValues): SceneSpec {
             val fs = v.num(sec, "FAIRY_SPHERE", .3)
             val fg = v.num(sec, "FAIRY_GLOW_SIZE", 2.2)
             val fa = v.num(sec, "FAIRY_GLOW_ALPHA", .55).toFloat()
+            val fspin = v.num(sec, "FAIRY_SPIN", .28)
+            val ballAlpha = v.num("Visuals.OrbSphere", "ALPHA", .5).toFloat()
+            val ballEmi = (v.num("Visuals.OrbSphere", "EMISSIVE", 1.6) / 3).toFloat()
             val fairy = intArrayOf(0x2b6cff, 0x2ee88a, 0xb04dff, 0xff7a3d, 0xf6ff4f, 0xff6bd6)
             for (i in 0 until fc) {
                 val a = (i.toDouble() / max(1, fc)) * 2 * PI
                 val c = v.color("fairy[${i % 6}]", fairy[i % 6])
-                items.add(glow(6 + cos(a) * fr, fh, sin(a) * fr, fg, c, fa))
-                items.add(sphere(6 + cos(a) * fr, fh, sin(a) * fr, fs, c, .85f, .5f))
+                // a játék: szög = t · FAIRY_SPIN + k · 2π / db, y = magasság + sin(t · 1,1 + k · 1,3) · 0,12; az üveggömb az OrbSphere anyagával
+                val fan = Anim(bobSpeed = 1.1, bobAmp = .12, bobPhase = i * 1.3, turn = Turn(6.0, 0.0, fr, a, fspin))
+                items.add(glow(6 + cos(a) * fr, fh, sin(a) * fr, fg, c, fa).moving(fan))
+                items.add(sphere(6 + cos(a) * fr, fh, sin(a) * fr, fs, c, ballAlpha, ballEmi, "fairy").moving(fan))
             }
             val cc = v.int(sec, "CLUSTER_COUNT", 34)
             val cr = v.num(sec, "CLUSTER_RADIUS", 7.5)
@@ -213,16 +242,16 @@ fun buildScene(kind: String, v: SceneValues): SceneSpec {
             val ratio = v.num(sec, "TORUS_TUBE", .056) / max(1e-6, v.num(sec, "TORUS_R", 2.4))
             val tube = ratio * rad
             val cy = gap + rad + tube
-            val c = v.color("green", 0x24d975)
-            items.add(ring(0.0, cy, 0.0, 0.0, rad, ratio, c))
+            val c = v.color("ember", 0xff2a1a)   // a játékban a kapugyűrű és a fénygyűrű is ember színű
+            items.add(ring(0.0, cy, 0.0, 0.0, rad, ratio, c, tag = "basic"))
             val n = v.int(sec, "GLOW_COUNT", 22)
             val size = v.num(sec, "GLOW_SIZE", 3.2)
             val alpha = v.num(sec, "GLOW_ALPHA", .5).toFloat()
-            // a fénygyűrű gömbjei a játékban a kör mentén keringenek: a = m / db · 2π + t · sebesség
-            val spin = v.cur("ring.spin") ?: 0.0
+            // a játék: alfa · (1 + sin(t · 1,3 + n · 1,9) · GLOW_PULSE): lassan lélegzik
+            val pa = Anim(alphaSpeed = 1.3, alphaAmp = v.num(sec, "GLOW_PULSE", .15))
             for (i in 0 until n) {
                 val a = (i.toDouble() / max(1, n)) * 2 * PI
-                items.add(glow(cos(a) * rad, cy + sin(a) * rad, 0.0, size, c, alpha).moving(Anim(orbit = Orbit(0.0, cy, 0.0, rad, a, spin))))
+                items.add(glow(cos(a) * rad, cy + sin(a) * rad, 0.0, size, c, alpha).moving(pa))
             }
             targetY = cy.toFloat(); dist = (rad * 3.2).toFloat()
         }
@@ -235,13 +264,14 @@ fun buildScene(kind: String, v: SceneValues): SceneSpec {
             val rim = v.num(sec, "HOLE_RIM", .6)
             val holeR = rad - rim * tube
             items.add(SceneItem(MESH_DISC, doubleArrayOf(0.0, .03, 0.0), doubleArrayOf(0.0, 0.0, 0.0), doubleArrayOf(holeR, 1.0, holeR), dim(portal, .25f), .95f, MODE_LIT))
-            items.add(ring(0.0, tube, 0.0, PI / 2, rad, ratio, portal))
+            items.add(ring(0.0, tube, 0.0, PI / 2, rad, ratio, portal, tag = "basic"))
+            val pa = Anim(alphaSpeed = 1.3, alphaAmp = v.num(sec, "GLOW_PULSE", .15))
             val n = v.int(sec, "GLOW_COUNT", 22)
             val size = v.num(sec, "GLOW_SIZE", 3.2)
             val alpha = v.num(sec, "GLOW_ALPHA", .5).toFloat()
             for (i in 0 until n) {
                 val a = (i.toDouble() / max(1, n)) * 2 * PI
-                items.add(glow(cos(a) * rad, tube + .3, sin(a) * rad, size, portal, alpha))
+                items.add(glow(cos(a) * rad, tube + .3, sin(a) * rad, size, portal, alpha).moving(pa))
             }
             targetY = 0.5f; dist = (rad * 4.0).toFloat()
         }
@@ -250,14 +280,14 @@ fun buildScene(kind: String, v: SceneValues): SceneSpec {
             val bh = v.num("Simulation", "HOLE_HEIGHT", 1.4)
             // a játék: y = talaj + HOLE_HEIGHT + sin(t · sebesség + i) · mérték (a gyűrűk a testtel együtt lebegnek)
             val bob = Anim(bobSpeed = v.cur("hole.bobS") ?: 0.0, bobAmp = v.cur("hole.bobA") ?: 0.0)
-            items.add(sphere(0.0, bh, 0.0, br, floatArrayOf(.01f, .01f, .01f)).moving(bob))
+            items.add(sphere(0.0, bh, 0.0, br, floatArrayOf(0f, 0f, 0f), 1f, 0f, "basic").moving(bob))
             val cols = listOf(v.color("pursuer", 0xff1e10), v.color("ember", 0xff2a1a), v.color("purple", 0x883cdb))
             var biggest = 6.0
             for (i in 0..2) {
                 val size = v.num("Visuals.BlackHole", "RING_SIZE[$i]", doubleArrayOf(10.0, 13.0, 17.0)[i])
                 val alpha = v.num("Visuals.BlackHole", "RING_ALPHA[$i]", doubleArrayOf(.16, .11, .07)[i]).toFloat()
                 biggest = max(biggest, size)
-                items.add(SceneItem(MESH_QUAD, doubleArrayOf(0.0, bh, 0.0), doubleArrayOf(1.2, 0.0, .35), doubleArrayOf(size, size, 1.0), cols[i], alpha * 3f, MODE_RING, additive = true).moving(bob))
+                items.add(SceneItem(MESH_QUAD, doubleArrayOf(0.0, bh, 0.0), doubleArrayOf(1.2, 0.0, .35), doubleArrayOf(size, size, 1.0), cols[i], alpha, MODE_RING, additive = true).moving(Anim(bob.bobSpeed, bob.bobAmp, bob.bobPhase, spinZ = (.9 - i * .28) * (if (i % 2 == 1) -1 else 1))))
             }
             targetY = bh.toFloat(); dist = (biggest * 2.4).toFloat()
         }

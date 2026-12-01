@@ -106,7 +106,7 @@ fun StudioScreen(graph: AppGraph) {
     var shaderStatus by remember { mutableStateOf<ShaderStatus?>(null) }
     val prefs = androidx.compose.ui.platform.LocalContext.current.getSharedPreferences("studio", 0)
     var powerupShader by remember { mutableStateOf(prefs.getString("powerupShader", null)) }
-    val sceneIds = remember(shaders, powerupShader) { setOfNotNull(pickLitProgram(shaders)?.id, pickSpriteProgram(shaders)?.id, powerupShader) }
+    val sceneIds = remember(shaders, powerupShader) { setOfNotNull(pickLitProgram(shaders)?.id, pickSpriteProgram(shaders)?.id, pickOrbProgram(shaders)?.id, powerupShader) }
     val shaderUi = ShaderUi(
         shaders, shaderId, { shaderId = it; shaderOv.clear(); shaderStatus = null }, shaderStatus, shaderOv,
         powerupId = powerupShader, onPowerup = { powerupShader = it; prefs.edit().putString("powerupShader", it).apply() }, sceneIds = sceneIds,
