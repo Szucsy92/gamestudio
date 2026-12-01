@@ -35,7 +35,19 @@ class ShaderUi(
     val onSelect: (String) -> Unit,
     val status: ShaderStatus?,
     val overrides: SnapshotStateMap<String, Float>,
+    /** A power-up gömbökhöz hozzárendelt shader, és azok a shaderek, amelyek már a jelenetben látszanak. */
+    val powerupId: String? = null,
+    val onPowerup: (String?) -> Unit = {},
+    val sceneIds: Set<String> = emptySet(),
 )
+
+/** 0 = tárgy / fény (ezt kell megjeleníteni), 1 = teljes képernyős hatás, 2 = csak kód (nincs önálló kinézete). */
+internal fun shaderGroup(p: ShaderProgram): Int {
+    val body = p.fs.substringAfter("void main", "")
+    if (body.length < 60) return 2
+    val screen = p.vs.contains("gl_VertexID") && !p.vs.contains("aSize")
+    return if (screen) 1 else 0
+}
 
 private const val MAX_ROWS = 200
 
@@ -56,12 +68,35 @@ internal fun ShaderPanel(model: Model, ui: ShaderUi, edits: Map<String, Double>,
                 )
             }
         }
-        item(key = "chips") {
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for (p in ui.programs) DockChip(p.label, selected = p.id == ui.selected, onClick = { ui.onSelect(p.id) })
+        item(key = "groups") {
+            val scrolls = List(3) { rememberScrollState() }
+            val titles = listOf("Tárgyak és fények – ezeket kell megjeleníteni", "Teljes képernyős hatások", "Csak kód – nincs önálló kinézete")
+            val total = ui.programs.count { shaderGroup(it) == 0 }
+            val done = ui.programs.count { shaderGroup(it) == 0 && it.id in ui.sceneIds }
+            Column(Modifier.padding(bottom = 8.dp)) {
+                Text("● = már a jelenetben látszik a valódi shaderrel ($done / $total tárgy-shader)", color = Palette.muted, fontSize = 12.sp, modifier = Modifier.padding(bottom = 4.dp))
+                for (g in 0..2) {
+                    val list = ui.programs.filter { shaderGroup(it) == g }
+                    if (list.isEmpty()) continue
+                    Text(titles[g], color = Palette.text, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 6.dp, bottom = 4.dp))
+                    Row(Modifier.fillMaxWidth().horizontalScroll(scrolls[g]), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for (p in list) DockChip((if (p.id in ui.sceneIds) "● " else "") + p.label, selected = p.id == ui.selected, onClick = { ui.onSelect(p.id) })
+                    }
+                }
             }
         }
         if (prog != null) {
+            item(key = "assign") {
+                val g = shaderGroup(prog)
+                val isPower = ui.powerupId == prog.id
+                Column(Modifier.padding(bottom = 6.dp)) {
+                    if (prog.id in ui.sceneIds && !isPower) {
+                        Text("Ez a shader magától a jelenetben van (gömbök, gyűrűk, fénypontok).", color = Palette.muted, fontSize = 12.sp)
+                    } else if (g == 0) {
+                        DockChip(if (isPower) "A power-up gömbökön ✓ (levétel)" else "Power-up gömbökhöz rendel", selected = isPower, onClick = { ui.onPowerup(if (isPower) null else prog.id) })
+                    }
+                }
+            }
             item(key = "status") {
                 val st = ui.status
                 val err = st?.error

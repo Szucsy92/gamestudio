@@ -104,7 +104,13 @@ fun StudioScreen(graph: AppGraph) {
     LaunchedEffect(open) { if (open == "shader") showShader = true else if (open?.startsWith("el:") == true) showShader = false }
     val shaderOv = remember { mutableStateMapOf<String, Float>() }
     var shaderStatus by remember { mutableStateOf<ShaderStatus?>(null) }
-    val shaderUi = ShaderUi(shaders, shaderId, { shaderId = it; shaderOv.clear(); shaderStatus = null }, shaderStatus, shaderOv)
+    val prefs = androidx.compose.ui.platform.LocalContext.current.getSharedPreferences("studio", 0)
+    var powerupShader by remember { mutableStateOf(prefs.getString("powerupShader", null)) }
+    val sceneIds = remember(shaders, powerupShader) { setOfNotNull(pickLitProgram(shaders)?.id, pickSpriteProgram(shaders)?.id, powerupShader) }
+    val shaderUi = ShaderUi(
+        shaders, shaderId, { shaderId = it; shaderOv.clear(); shaderStatus = null }, shaderStatus, shaderOv,
+        powerupId = powerupShader, onPowerup = { powerupShader = it; prefs.edit().putString("powerupShader", it).apply() }, sceneIds = sceneIds,
+    )
     LaunchedEffect(open, shaders) { if (open == "shader" && shaders.none { it.id == shaderId }) shaderId = shaders.firstOrNull()?.id }
     val avail by graph.availableUpdate.collectAsState()
     val dismissed by graph.updateDismissed.collectAsState()
@@ -126,7 +132,7 @@ fun StudioScreen(graph: AppGraph) {
         if (model != null && shaderProg != null) {
             ShaderView(shaderProg, shaderOv.toMap(), onStatus = { shaderStatus = it }, onTap = { open = null }, modifier = Modifier.fillMaxSize(), bottomInsetPx = benchH, resetKey = resetKey)
         } else if (model != null) {
-            SceneView(spec, if (tree != null && tree.found) species[active] else null, active, shape, tree?.soilBottom ?: false, benchH, resetKey, Modifier.fillMaxSize(), onTap = { open = null }, shaders = shaders, realShaders = realShaders)
+            SceneView(spec, if (tree != null && tree.found) species[active] else null, active, shape, tree?.soilBottom ?: false, benchH, resetKey, Modifier.fillMaxSize(), onTap = { open = null }, shaders = shaders, realShaders = realShaders, powerup = shaders.firstOrNull { it.id == powerupShader })
         } else {
             Viewport(Modifier.fillMaxSize(), onTap = { open = null })
         }

@@ -49,7 +49,7 @@ import kotlinx.coroutines.withContext
  * `tree`: a Fák jelenetéhez épített fa; `spec`: a többi elem jelenete (fénypontok, gyűrűk, gömbök).
  */
 @Composable
-fun SceneView(spec: SceneSpec, params: TreeParams?, species: Int, shape: Int, soilBottom: Boolean, bottomInsetPx: Int, resetKey: Int, modifier: Modifier = Modifier, onTap: () -> Unit = {}, shaders: List<ShaderProgram> = emptyList(), realShaders: Boolean = true) {
+fun SceneView(spec: SceneSpec, params: TreeParams?, species: Int, shape: Int, soilBottom: Boolean, bottomInsetPx: Int, resetKey: Int, modifier: Modifier = Modifier, onTap: () -> Unit = {}, shaders: List<ShaderProgram> = emptyList(), realShaders: Boolean = true, powerup: ShaderProgram? = null) {
     // A fa építése háttérszálon fut; csúszka mozgatásakor az előző, még futó számítás eredménye eldobódik.
     val mesh by produceState<TreeMesh?>(null, params, species, shape, soilBottom, spec.kind) {
         value = if (params == null || spec.kind != "tree") null else try {
@@ -65,7 +65,7 @@ fun SceneView(spec: SceneSpec, params: TreeParams?, species: Int, shape: Int, so
             v.setInset(bottomInsetPx)
             v.resetIfChanged(resetKey)
             v.onTap = onTap
-            v.setShaders(shaders, realShaders)
+            v.setShaders(shaders, realShaders, powerup)
         },
     )
 }
@@ -109,11 +109,21 @@ private class GlView(ctx: Context) : GLSurfaceView(ctx) {
     }
 
     /** A repó valódi shaderei (a játékbeli kinézethez); `real = false` esetén az egyszerű beépített rajzolás. */
-    fun setShaders(list: List<ShaderProgram>, real: Boolean) {
-        if (renderer.shaders === list && renderer.realOn == real) return
+    fun setShaders(list: List<ShaderProgram>, real: Boolean, powerup: ShaderProgram?) {
+        if (renderer.shaders === list && renderer.realOn == real && renderer.powerup === powerup) return
         renderer.shaders = list
         renderer.realOn = real
+        renderer.powerup = powerup
+        updateMode()
         requestRender()
+    }
+
+    /** Mozgó elemnél vagy idő-animált (power-up) shadernél folyamatosan rajzol, különben csak változáskor. */
+    private fun updateMode() {
+        val s = renderer.spec ?: return
+        val timed = renderer.powerup != null && renderer.realOn && s.items.any { it.tag == "powerup" }
+        val want = if (s.animated || timed) RENDERMODE_CONTINUOUSLY else RENDERMODE_WHEN_DIRTY
+        if (renderMode != want) renderMode = want
     }
 
     fun setScene(spec: SceneSpec, m: TreeMesh?) {
@@ -121,8 +131,7 @@ private class GlView(ctx: Context) : GLSurfaceView(ctx) {
         val kindChanged = renderer.spec?.kind != spec.kind
         renderer.spec = spec
         // mozgó elemnél folyamatosan rajzol (a felület elveszte után magától leáll), különben csak változáskor
-        val want = if (spec.animated) RENDERMODE_CONTINUOUSLY else RENDERMODE_WHEN_DIRTY
-        if (renderMode != want) renderMode = want
+        updateMode()
         if (renderer.sourceMesh !== m) {
             renderer.sourceMesh = m
             // a fa a talajszinttől (TREE_GROUND) épül: a talaj legyen y = 0
@@ -214,6 +223,10 @@ private class SceneRenderer : GLSurfaceView.Renderer {
     private val tori = HashMap<Int, Buf>()
     @Volatile var shaders: List<ShaderProgram> = emptyList()
     @Volatile var realOn = true
+    @Volatile var powerup: ShaderProgram? = null
+    private var orb: RepoProgram? = null
+    private var orbSrc: ShaderProgram? = null
+    private var lastPowerup: ShaderProgram? = null
     private var lit: RepoProgram? = null
     private var sprite: RepoProgram? = null
     private var litSrc: ShaderProgram? = null
@@ -252,7 +265,7 @@ private class SceneRenderer : GLSurfaceView.Renderer {
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         // új felület = a régi GL-objektumok elvesztek: a valódi shaderek újraépülnek
-        lit = null; sprite = null; litSrc = null; spriteSrc = null; lastList = null; softTex = 0
+        lit = null; sprite = null; orb = null; litSrc = null; spriteSrc = null; orbSrc = null; lastList = null; softTex = 0
         program = link(VERTEX, FRAGMENT)
         aPos = GLES20.glGetAttribLocation(program, "aPos")
         aNor = GLES20.glGetAttribLocation(program, "aNor")
@@ -301,7 +314,7 @@ private class SceneRenderer : GLSurfaceView.Renderer {
         Matrix.setLookAtM(view, 0, ex, ey, ez, tx, ty, tz, 0f, 1f, 0f)
         Matrix.multiplyMM(vp, 0, pv, 0, view, 0)
 
-        try { prepareRepo(fog, ex, ey, ez) } catch (t: Throwable) { lit = null; sprite = null; litSrc = null; spriteSrc = null; CrashLog.record("valódi shader", t) }
+        try { prepareRepo(fog, ex, ey, ez) } catch (t: Throwable) { lit = null; sprite = null; orb = null; litSrc = null; spriteSrc = null; orbSrc = null; CrashLog.record("valódi shader", t) }
         GLES20.glUseProgram(program)
         GLES20.glUniformMatrix4fv(uVp, 1, false, vp, 0)
         GLES20.glUniform3f(uEye, ex, ey, ez)
@@ -379,15 +392,9 @@ private class SceneRenderer : GLSurfaceView.Renderer {
     private fun sameSrc(a: ShaderProgram?, b: ShaderProgram?): Boolean = a != null && b != null && (a === b || (a.vs == b.vs && a.fs == b.fs))
 
     /** A "lit" (hálós, példány-mátrixos) és a "sprite" (kamera felé néző fénypont) shader kiválasztása a repó shaderei közül. */
-    private fun pickLit(list: List<ShaderProgram>): ShaderProgram? {
-        val c = list.filter { it.vs.contains("iA") && it.vs.contains("aNor") && it.fs.contains("uColor") && it.fs.contains("uAlpha") }
-        return c.firstOrNull { it.id.contains("lit", ignoreCase = true) } ?: c.firstOrNull()
-    }
+    private fun pickLit(list: List<ShaderProgram>): ShaderProgram? = pickLitProgram(list)
 
-    private fun pickSprite(list: List<ShaderProgram>): ShaderProgram? {
-        val c = list.filter { it.vs.contains("gl_VertexID") && it.vs.contains("aSize") && it.vs.contains("aCol") && it.fs.contains("uTex") }
-        return c.firstOrNull { it.id.contains("sprite", ignoreCase = true) } ?: c.firstOrNull()
-    }
+    private fun pickSprite(list: List<ShaderProgram>): ShaderProgram? = pickSpriteProgram(list)
 
     private fun buildRepo(src: ShaderProgram, unitBase: Int): RepoProgram? {
         val p = RepoProgram(src, unitBase)
@@ -399,8 +406,9 @@ private class SceneRenderer : GLSurfaceView.Renderer {
     private fun ensureRepo() {
         val list = shaders
         val on = realOn
-        if (list === lastList && on == lastReal) return
-        lastList = list; lastReal = on
+        val pu = powerup
+        if (list === lastList && on == lastReal && pu === lastPowerup) return
+        lastList = list; lastReal = on; lastPowerup = pu
         val wantLit = if (on) pickLit(list) else null
         val wantSprite = if (on) pickSprite(list) else null
         if (!sameSrc(wantLit, litSrc)) {
@@ -411,13 +419,19 @@ private class SceneRenderer : GLSurfaceView.Renderer {
             sprite?.release(); sprite = null; spriteSrc = wantSprite
             if (wantSprite != null) sprite = buildRepo(wantSprite, 8)
         }
+        val wantOrb = if (on) pu else null
+        if (!sameSrc(wantOrb, orbSrc)) {
+            orb?.release(); orb = null; orbSrc = wantOrb
+            if (wantOrb != null) orb = buildRepo(wantOrb, 4)
+        }
     }
 
     private fun prepareRepo(fog: FloatArray, ex: Float, ey: Float, ez: Float) {
         ensureRepo()
         val lp = lit
         val sp = sprite
-        if (lp == null && sp == null) return
+        val op = orb
+        if (lp == null && sp == null && op == null) return
         if (softTex == 0) softTex = rpSoftTexture()
         if (!Matrix.invertM(invVp, 0, vp, 0)) Matrix.setIdentityM(invVp, 0)
         // a játék a színeit lineáris térben számolja és a végén kódolja sRGB-be: a hex-színeket lineárissá váltjuk
@@ -425,12 +439,36 @@ private class SceneRenderer : GLSurfaceView.Renderer {
         val frame = RpFrame(vp, view, proj, invVp, floatArrayOf(ex, ey, ez), fogLin, (SystemClock.uptimeMillis() - t0) / 1000.0, width, height)
         lp?.beginFrame(frame, softTex)
         sp?.beginFrame(frame, softTex)
+        op?.beginFrame(frame, softTex)
     }
 
     /** Igaz, ha az elemet a repó valódi shadere rajzolta ki (gömb/gyűrű/korong: lit; fénypont: sprite). */
     private fun drawReal(i: SceneItem, b: Buf, model: FloatArray): Boolean {
         if (!realOn) return false
         val m = rpMat
+        // a power-upokhoz a Shader fülön hozzárendelt shader (pl. a plazma-orb), a saját csúcs-shaderével
+        if (i.tag == "powerup" && i.mesh == MESH_SPHERE) {
+            val p = orb
+            if (p != null) {
+                setLin(i.color)
+                m.color = linCol
+                m.emissive = i.emissive * 3f
+                m.alpha = i.alpha
+                m.rough = 0.2f
+                m.mode = 0
+                m.fogOn = 1f
+                GLES20.glUseProgram(p.id)
+                p.setMaterial(m)
+                GLES20.glEnable(GLES20.GL_CULL_FACE); GLES20.glCullFace(GLES20.GL_FRONT)
+                if (p.premultiplied) GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+                b.pos.position(0); b.nor.position(0); b.uv.position(0); b.idx.position(0)
+                p.drawLit(b.pos, b.nor, b.uv, b.idx, b.count, model)
+                if (p.premultiplied) GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+                GLES20.glDisable(GLES20.GL_CULL_FACE); GLES20.glCullFace(GLES20.GL_BACK)
+                GLES20.glUseProgram(program)
+                return true
+            }
+        }
         if (i.mode == MODE_LIT && (i.mesh == MESH_SPHERE || i.mesh == MESH_TORUS || i.mesh == MESH_DISC)) {
             val p = lit ?: return false
             setLin(i.color)

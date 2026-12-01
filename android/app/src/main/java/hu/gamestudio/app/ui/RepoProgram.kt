@@ -45,6 +45,18 @@ internal fun rpWithDefines(src: String): String {
     return src.substring(0, nl + 1) + need + src.substring(nl + 1)
 }
 
+/** A "lit" (hálós, példány-mátrixos) shader kiválasztása a repó shaderei közül. */
+internal fun pickLitProgram(list: List<ShaderProgram>): ShaderProgram? {
+    val c = list.filter { it.vs.contains("iA") && it.vs.contains("aNor") && it.fs.contains("uColor") && it.fs.contains("uAlpha") }
+    return c.firstOrNull { it.id.contains("lit", ignoreCase = true) } ?: c.firstOrNull()
+}
+
+/** A "sprite" (kamera felé néző fénypont) shader kiválasztása. */
+internal fun pickSpriteProgram(list: List<ShaderProgram>): ShaderProgram? {
+    val c = list.filter { it.vs.contains("gl_VertexID") && it.vs.contains("aSize") && it.vs.contains("aCol") && it.fs.contains("uTex") }
+    return c.firstOrNull { it.id.contains("sprite", ignoreCase = true) } ?: c.firstOrNull()
+}
+
 /** Puha, kör alakú fényfolt-textúra (az alfa csatornában), a fénypont-shaderek `uTex`-éhez. */
 internal fun rpSoftTexture(): Int {
     val w = 128
@@ -84,6 +96,12 @@ internal class RepoProgram(val source: ShaderProgram, private val unitBase: Int)
     private var locRough = -1
     private var locMode = -1
     private var locFogOn = -1
+    private var locModel = -1
+    private var locVp = -1
+    private var hasInstance = false
+    private val frameVp = FloatArray(16)
+    private val mvp = FloatArray(16)
+    val premultiplied: Boolean get() = source.premultiplied
     private val identity = FloatArray(16).also { Matrix.setIdentityM(it, 0) }
 
     fun build(): Boolean {
@@ -118,6 +136,8 @@ internal class RepoProgram(val source: ShaderProgram, private val unitBase: Int)
             val k = base.removePrefix("u").lowercase()
             val single = size[0] == 1
             when {
+                type[0] == GLES20.GL_FLOAT_MAT4 && single && (k == "model" || k == "m" || k == "world" || k == "modelmatrix") -> locModel = loc
+                type[0] == GLES20.GL_FLOAT_MAT4 && single && k.contains("vp") && !k.contains("inv") && !k.contains("light") && locVp < 0 -> locVp = loc
                 k == "color" && type[0] == GLES20.GL_FLOAT_VEC3 && single -> locColor = loc
                 (k == "emissive" || k == "emis") && type[0] == GLES20.GL_FLOAT_VEC3 && single -> locEmis = loc
                 k == "alpha" && type[0] == GLES20.GL_FLOAT && single -> locAlpha = loc
@@ -135,6 +155,7 @@ internal class RepoProgram(val source: ShaderProgram, private val unitBase: Int)
             if (loc >= 0) asx.add(RpAttrib(name, type[0], loc))
         }
         attribs = asx
+        hasInstance = asx.any { it.name == "iA" }
         return true
     }
 
@@ -162,6 +183,7 @@ internal class RepoProgram(val source: ShaderProgram, private val unitBase: Int)
     fun beginFrame(f: RpFrame, tex: Int) {
         if (id == 0) return
         GLES20.glUseProgram(id)
+        System.arraycopy(f.vp, 0, frameVp, 0, 16)
         val unit = intArrayOf(0)
         for (u in uniforms) setUniform(u, f, unit, tex)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
@@ -240,6 +262,13 @@ internal class RepoProgram(val source: ShaderProgram, private val unitBase: Int)
 
     /** Hálós elem (gömb, gyűrű…): a csúcsadat a hálóból, a példány-mátrix oszlopai a `model`-ből. */
     fun drawLit(pos: FloatBuffer, nor: FloatBuffer, uv: FloatBuffer, idx: ShortBuffer, count: Int, model: FloatArray) {
+        // az elem elhelyezése: példány-attribútumok (lent), model-uniform, vagy a model beleszorzása a VP-be
+        if (locModel >= 0) {
+            GLES20.glUniformMatrix4fv(locModel, 1, false, model, 0)
+        } else if (!hasInstance && locVp >= 0) {
+            Matrix.multiplyMM(mvp, 0, frameVp, 0, model, 0)
+            GLES20.glUniformMatrix4fv(locVp, 1, false, mvp, 0)
+        }
         for (a in attribs) {
             val k = a.name.removePrefix("a").lowercase()
             when {

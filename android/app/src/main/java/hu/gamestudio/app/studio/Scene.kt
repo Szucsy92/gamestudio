@@ -36,6 +36,8 @@ class SceneItem(
     val ratio: Float = 0f,
     /** Mozgás az idő függvényében (lebegés, pulzálás, keringés); null = áll. */
     val anim: Anim? = null,
+    /** Szerepjelölő (pl. "powerup"): a valódi shader-hozzárendeléshez. */
+    val tag: String = "",
 ) {
     /** Az elem helyzete a `t` másodpercben: a statikus mezők és az animáció összege. Animáció nélkül önmaga. */
     fun at(t: Double): SceneItem {
@@ -51,7 +53,7 @@ class SceneItem(
             val k = 1 + sin(t * a.pulseSpeed + a.pulsePhase) * a.pulseAmp
             sc = doubleArrayOf(scale[0] * k, scale[1] * k, scale[2] * k)
         }
-        return SceneItem(mesh, p, rot, sc, color, alpha, mode, additive, billboard, emissive, ratio, null)
+        return SceneItem(mesh, p, rot, sc, color, alpha, mode, additive, billboard, emissive, ratio, null, tag)
     }
 }
 
@@ -72,7 +74,7 @@ class Anim(
 
 private fun SceneItem.moving(a: Anim?): SceneItem =
     if (a == null || !a.active) this
-    else SceneItem(mesh, pos, rot, scale, color, alpha, mode, additive, billboard, emissive, ratio, a)
+    else SceneItem(mesh, pos, rot, scale, color, alpha, mode, additive, billboard, emissive, ratio, a, tag)
 
 class SceneSpec(
     val kind: String,
@@ -116,8 +118,8 @@ private fun rnd(i: Double, k: Double): Double {
     return v - floor(v)
 }
 
-private fun sphere(x: Double, y: Double, z: Double, r: Double, color: FloatArray, alpha: Float = 1f, emissive: Float = 0f) =
-    SceneItem(MESH_SPHERE, doubleArrayOf(x, y, z), doubleArrayOf(0.0, 0.0, 0.0), doubleArrayOf(r, r, r), color, alpha, MODE_LIT, emissive = emissive)
+private fun sphere(x: Double, y: Double, z: Double, r: Double, color: FloatArray, alpha: Float = 1f, emissive: Float = 0f, tag: String = "") =
+    SceneItem(MESH_SPHERE, doubleArrayOf(x, y, z), doubleArrayOf(0.0, 0.0, 0.0), doubleArrayOf(r, r, r), color, alpha, MODE_LIT, emissive = emissive, tag = tag)
 
 private fun glow(x: Double, y: Double, z: Double, size: Double, color: FloatArray, alpha: Float, additive: Boolean = true) =
     SceneItem(MESH_QUAD, doubleArrayOf(x, y, z), doubleArrayOf(0.0, 0.0, 0.0), doubleArrayOf(size, size, 1.0), color, alpha, MODE_GLOW, additive = additive, billboard = true)
@@ -153,7 +155,7 @@ fun buildScene(kind: String, v: SceneValues): SceneSpec {
                 val x = (i - 1) * 2.4
                 val a = Anim(bobS, bobA, i * 1.3, pulS, if (size > 0) pulA / size else 0.0, i.toDouble())
                 items.add(glow(x, haloH, 0.0, haloSize, c, haloAlpha).moving(a))
-                items.add(sphere(x, h, 0.0, size, c, alpha, emi).moving(a))
+                items.add(sphere(x, h, 0.0, size, c, alpha, emi, "powerup").moving(a))
             }
             targetY = 1.2f; dist = 8f
         }
