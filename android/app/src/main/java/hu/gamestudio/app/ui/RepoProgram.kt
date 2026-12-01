@@ -30,6 +30,21 @@ internal class RpMaterial {
     var fogOn = 1f
 }
 
+/**
+ * A játék a shadereihez futásidőben fűz `#define`-okat (minőségi szint). Itt a kötelezően szükségeseket pótoljuk,
+ * ha a forrás használja, de nem definiálja őket – különben a fordítás "undeclared identifier"-rel elbukik.
+ */
+internal fun rpWithDefines(src: String): String {
+    val need = StringBuilder()
+    if (src.contains("LOCAL_LIGHT_COUNT") && !src.contains("#define LOCAL_LIGHT_COUNT")) need.append("#define LOCAL_LIGHT_COUNT 2\n")
+    if (need.isEmpty()) return src
+    val v = src.indexOf("#version")
+    if (v < 0) return src
+    val nl = src.indexOf('\n', v)
+    if (nl < 0) return src
+    return src.substring(0, nl + 1) + need + src.substring(nl + 1)
+}
+
 /** Puha, kör alakú fényfolt-textúra (az alfa csatornában), a fénypont-shaderek `uTex`-éhez. */
 internal fun rpSoftTexture(): Int {
     val w = 128
@@ -72,8 +87,8 @@ internal class RepoProgram(val source: ShaderProgram, private val unitBase: Int)
     private val identity = FloatArray(16).also { Matrix.setIdentityM(it, 0) }
 
     fun build(): Boolean {
-        val vs = compile(GLES20.GL_VERTEX_SHADER, source.vs, "Csúcs-shader") ?: return false
-        val fs = compile(GLES20.GL_FRAGMENT_SHADER, source.fs, "Fragment-shader")
+        val vs = compile(GLES20.GL_VERTEX_SHADER, rpWithDefines(source.vs), "Csúcs-shader") ?: return false
+        val fs = compile(GLES20.GL_FRAGMENT_SHADER, rpWithDefines(source.fs), "Fragment-shader")
         if (fs == null) { GLES20.glDeleteShader(vs); return false }
         val p = GLES20.glCreateProgram()
         GLES20.glAttachShader(p, vs)

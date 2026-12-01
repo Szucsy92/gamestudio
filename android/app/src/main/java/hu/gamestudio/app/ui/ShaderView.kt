@@ -258,9 +258,9 @@ private class ShaderRenderer(val report: (ShaderStatus) -> Unit) : GLSurfaceView
     private fun rebuild(w: ShaderProgram) {
         if (program != 0) { GLES20.glDeleteProgram(program); program = 0 }
         uniforms = emptyList(); attribs = emptyList()
-        val (vs, e1) = compile(GLES20.GL_VERTEX_SHADER, w.vs)
+        val (vs, e1) = compile(GLES20.GL_VERTEX_SHADER, rpWithDefines(w.vs))
         if (vs == 0) { report(ShaderStatus("Csúcs-shader: " + (e1 ?: "").trim().take(700), emptyList())); return }
-        val (fs, e2) = compile(GLES20.GL_FRAGMENT_SHADER, w.fs)
+        val (fs, e2) = compile(GLES20.GL_FRAGMENT_SHADER, rpWithDefines(w.fs))
         if (fs == 0) { GLES20.glDeleteShader(vs); report(ShaderStatus("Fragment-shader: " + (e2 ?: "").trim().take(700), emptyList())); return }
         val p = GLES20.glCreateProgram()
         GLES20.glAttachShader(p, vs)

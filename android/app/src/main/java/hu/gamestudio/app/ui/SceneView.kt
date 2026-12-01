@@ -370,6 +370,12 @@ private class SceneRenderer : GLSurfaceView.Renderer {
 
     // ---- a repó valódi shaderei
 
+    private val linCol = FloatArray(3)
+
+    private fun lin(c: Float): Float = if (c <= 0.04045f) c / 12.92f else Math.pow(((c + 0.055f) / 1.055f).toDouble(), 2.4).toFloat()
+
+    private fun setLin(c: FloatArray) { for (k in 0 until 3) linCol[k] = lin(c[k]) }
+
     private fun sameSrc(a: ShaderProgram?, b: ShaderProgram?): Boolean = a != null && b != null && (a === b || (a.vs == b.vs && a.fs == b.fs))
 
     /** A "lit" (hálós, példány-mátrixos) és a "sprite" (kamera felé néző fénypont) shader kiválasztása a repó shaderei közül. */
@@ -414,7 +420,9 @@ private class SceneRenderer : GLSurfaceView.Renderer {
         if (lp == null && sp == null) return
         if (softTex == 0) softTex = rpSoftTexture()
         if (!Matrix.invertM(invVp, 0, vp, 0)) Matrix.setIdentityM(invVp, 0)
-        val frame = RpFrame(vp, view, proj, invVp, floatArrayOf(ex, ey, ez), fog, (SystemClock.uptimeMillis() - t0) / 1000.0, width, height)
+        // a játék a színeit lineáris térben számolja és a végén kódolja sRGB-be: a hex-színeket lineárissá váltjuk
+        val fogLin = floatArrayOf(lin(fog[0]), lin(fog[1]), lin(fog[2]))
+        val frame = RpFrame(vp, view, proj, invVp, floatArrayOf(ex, ey, ez), fogLin, (SystemClock.uptimeMillis() - t0) / 1000.0, width, height)
         lp?.beginFrame(frame, softTex)
         sp?.beginFrame(frame, softTex)
     }
@@ -425,7 +433,8 @@ private class SceneRenderer : GLSurfaceView.Renderer {
         val m = rpMat
         if (i.mode == MODE_LIT && (i.mesh == MESH_SPHERE || i.mesh == MESH_TORUS || i.mesh == MESH_DISC)) {
             val p = lit ?: return false
-            m.color = i.color
+            setLin(i.color)
+            m.color = linCol
             m.emissive = i.emissive * 3f
             m.alpha = i.alpha
             m.rough = if (i.alpha < 0.99f) 0.2f else 0.6f
@@ -449,7 +458,7 @@ private class SceneRenderer : GLSurfaceView.Renderer {
             p.setMaterial(m)
             p.drawSprite(
                 i.pos[0].toFloat(), i.pos[1].toFloat(), i.pos[2].toFloat(), i.scale[0].toFloat(), i.scale[1].toFloat(),
-                i.color[0], i.color[1], i.color[2], i.alpha,
+                lin(i.color[0]), lin(i.color[1]), lin(i.color[2]), i.alpha,
             )
             GLES20.glUseProgram(program)
             return true
