@@ -98,8 +98,10 @@ class SceneSpec(
     /** A kamera alapértelmezett célpontja (magasság) és távolsága ehhez a jelenethez. */
     val targetY: Float,
     val dist: Float,
-    /** Köd- és háttérszín (a paletta nappali ködszíne). */
+    /** Köd- és háttérszín: a paletta ködszínének sötétített változata. */
     val fog: FloatArray,
+    /** A talaj színe (a paletta `ground` értéke): a játék talaj-shaderének `uColor`-ja. */
+    val ground: FloatArray = floatArrayOf(0.60f, 0.66f, 0.59f),
 ) {
     /** Van-e benne mozgó elem: ilyenkor a nézet folyamatosan rajzol. */
     val animated: Boolean = items.any { it.anim?.active == true }
@@ -147,7 +149,8 @@ private fun dim(c: FloatArray, k: Float) = floatArrayOf(c[0] * k, c[1] * k, c[2]
 
 /** A `kind` elemhez tartozó jelenet (tree, orb, relic, gate, daygate, hole, lights, atmos, world). */
 fun buildScene(kind: String, v: SceneValues): SceneSpec {
-    val fog = v.color("dayFog", 0x2f8f6e).let { floatArrayOf(it[0] * 1.2f + 0.2f, it[1] * 1.2f + 0.2f, it[2] * 1.2f + 0.2f) }
+    // sötét, erdei hátterű jelenet: a nappali ködszín erősen sötétítve (a fények és a gömbök így élesen kiemelkednek)
+    val fog = v.color("dayFog", 0x2f8f6e).let { floatArrayOf(it[0] * 0.26f, it[1] * 0.30f, it[2] * 0.27f) }
         .map { it.coerceIn(0f, 1f) }.toFloatArray()
     val items = ArrayList<SceneItem>()
     var targetY = 3f
@@ -341,5 +344,5 @@ fun buildScene(kind: String, v: SceneValues): SceneSpec {
         "tree" -> { targetY = 10f; dist = 38f }
         else -> { targetY = 3f; dist = 30f }
     }
-    return SceneSpec(kind, items, targetY, dist, fog)
+    return SceneSpec(kind, items, targetY, dist, fog, v.color("ground", 0x9aa896))
 }

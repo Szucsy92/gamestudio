@@ -107,7 +107,12 @@ private fun labelOf(name: String): String {
 }
 
 /** A repó összes előnézhető fragment-shadere (a szerkesztésekkel), mindegyik a párjával. Új shader a repóban magától bekerül. */
-fun findShaders(model: Model, edits: Map<String, Double>): List<ShaderProgram> {
+fun findShaders(model: Model, edits: Map<String, Double>): List<ShaderProgram> = findShaderSet(model, edits).programs
+
+/** A repó előnézhető shaderei és a játék talaj-programja (GROUND_VS + a lit fragment-shader), egyetlen elemzésből. */
+class ShaderSet(val programs: List<ShaderProgram>, val ground: ShaderProgram?)
+
+fun findShaderSet(model: Model, edits: Map<String, Double>): ShaderSet {
     val raws = ArrayList<RawShader>()
     for (f in model.files.values) {
         if (!f.src.contains("#version") && !f.src.contains("void main")) continue
@@ -122,7 +127,14 @@ fun findShaders(model: Model, edits: Map<String, Double>): List<ShaderProgram> {
     }.filter { it.text.contains("#version") && it.text.contains("void main") }
     val vertex = resolved.filter { it.text.contains("gl_Position") }
     val fragment = resolved.filter { !it.text.contains("gl_Position") }
-    return fragment.map { fs ->
+    // A talaj: a GROUND_VS a játékban a lit fragment-shaderrel fut (3-as mód), ezért külön párosítjuk.
+    val gVs = vertex.firstOrNull { it.raw.name == "GROUND_VS" }
+    val gFs = fragment.firstOrNull { it.raw.name == "LIT_FS" }
+    val ground = if (gVs != null && gFs != null) ShaderProgram(
+        id = "GROUND", label = "Talaj", fsName = gFs.raw.name, vsName = gVs.raw.name,
+        vs = gVs.text, fs = gFs.text, premultiplied = false, names = LinkedHashSet<String>().also { it.add(gFs.raw.name); it.addAll(gFs.deps); it.add(gVs.raw.name); it.addAll(gVs.deps) },
+    ) else null
+    val programs = fragment.map { fs ->
         val vs = vertex.firstOrNull { stem(it.raw.name) == stem(fs.raw.name) }
         val names = LinkedHashSet<String>()
         names.add(fs.raw.name); names.addAll(fs.deps)
@@ -132,6 +144,7 @@ fun findShaders(model: Model, edits: Map<String, Double>): List<ShaderProgram> {
             vs = vs?.text ?: GENERIC_VS, fs = fs.text, premultiplied = fs.text.contains("premultiplied", ignoreCase = true), names = names,
         )
     }
+    return ShaderSet(programs, ground)
 }
 
 /** A shader (és a beleszőtt részletei) szerkeszthető számai a kódban, forrássorrendben. */

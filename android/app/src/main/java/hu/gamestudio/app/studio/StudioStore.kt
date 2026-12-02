@@ -36,6 +36,8 @@ class StudioStore(private val app: Application, private val scope: CoroutineScop
     private val repoFile = File(app.filesDir, "repo.zip")
     private val stateFile = File(app.filesDir, "state.json")
     private val guardFile = File(app.filesDir, "restore.guard")
+    /** A kiválasztott fa lombkoronájának háromszög-statisztikája (a 3D nézet számolja, a Fák panel mutatja). */
+    val crownStats = MutableStateFlow<CrownStats?>(null)
     private var saveJob: Job? = null
     private var started = false
 

@@ -266,7 +266,7 @@ internal class RepoProgram(val source: ShaderProgram, private val unitBase: Int)
             GLES20.GL_FLOAT_VEC2 -> {
                 if (u.size > 1) { GLES20.glUniform2fv(u.loc, u.size, FloatArray(u.size * 2), 0); return }
                 val v = when (n) {
-                    "res", "resolution", "size", "viewport" -> floatArrayOf(f.width.toFloat(), f.height.toFloat())
+                    "res", "resolution", "size", "viewport", "screen" -> floatArrayOf(f.width.toFloat(), f.height.toFloat())
                     else -> uniformDefault(u.base) ?: floatArrayOf(0f, 0f)
                 }
                 GLES20.glUniform2f(u.loc, v.getOrElse(0) { 0f }, v.getOrElse(1) { 0f })
@@ -357,6 +357,19 @@ internal class RepoProgram(val source: ShaderProgram, private val unitBase: Int)
                 k == "uv" || k == "texcoord" -> { GLES20.glEnableVertexAttribArray(a.loc); GLES20.glVertexAttribPointer(a.loc, 2, GLES20.GL_FLOAT, false, 0, uv) }
                 else -> const4(a.loc, 0f, 0f, 0f, 1f)
             }
+        }
+        GLES20.glDrawElements(GLES20.GL_TRIANGLES, count, GLES20.GL_UNSIGNED_SHORT, idx)
+        for (a in attribs) GLES20.glDisableVertexAttribArray(a.loc)
+    }
+
+    /** A játék talaj-rácsa: csak (x, z) csúcsadat, a magasságot és a színt a shader számolja. */
+    fun drawGround(xz: FloatBuffer, idx: ShortBuffer, count: Int) {
+        for (a in attribs) {
+            val k = a.name.removePrefix("a").lowercase()
+            if (k == "xz") {
+                GLES20.glEnableVertexAttribArray(a.loc)
+                GLES20.glVertexAttribPointer(a.loc, 2, GLES20.GL_FLOAT, false, 0, xz)
+            } else const4(a.loc, 0f, 0f, 0f, 1f)
         }
         GLES20.glDrawElements(GLES20.GL_TRIANGLES, count, GLES20.GL_UNSIGNED_SHORT, idx)
         for (a in attribs) GLES20.glDisableVertexAttribArray(a.loc)

@@ -32,6 +32,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import hu.gamestudio.app.studio.BuildOptions
+import hu.gamestudio.app.studio.CrownStats
 import hu.gamestudio.app.studio.Group
 import hu.gamestudio.app.studio.LOD_KEYS
 import hu.gamestudio.app.studio.Model
@@ -80,6 +81,7 @@ internal fun TreePanel(model: Model, store: StudioStore, extraGroups: List<Group
     val active by store.activeSpecies.collectAsState()
     val shape by store.shape.collectAsState()
     val busy by store.busy.collectAsState()
+    val crown by store.crownStats.collectAsState()
     var open by remember { mutableStateOf(setOf<String>()) }
     var openExtra by remember { mutableStateOf(setOf<String>()) }
     val p = species[active]
@@ -140,6 +142,7 @@ internal fun TreePanel(model: Model, store: StudioStore, extraGroups: List<Group
                 )
             }
         }
+        item(key = "crown") { CrownCard(crown, tree.count) }
         items(items, key = { it.key }) { item ->
             when (item) {
                 is TLod -> LodCard(model, store, busy != null)
@@ -155,13 +158,28 @@ internal fun TreePanel(model: Model, store: StudioStore, extraGroups: List<Group
             }
         }
         if (extra.isNotEmpty()) {
-            item(key = "extra-title") { Text("További számok a fák kódjában", color = Palette.muted, fontSize = 12.sp, modifier = Modifier.padding(top = 16.dp, bottom = 4.dp)) }
+            item(key = "extra-title") { Text("Lombozat (korona) és további számok a fák kódjában – minden szám átírható, a fán azonnal látszik", color = Palette.text, fontSize = 12.sp, modifier = Modifier.padding(top = 16.dp, bottom = 4.dp)) }
             items(extra, key = { "x" + it.key }) { item ->
                 when (item) {
                     is Head -> GroupHeader(item) { openExtra = if (item.group.id in openExtra) openExtra - item.group.id else openExtra + item.group.id }
                     is RowItem -> RowView(model, item.row, edits, store)
                 }
             }
+        }
+    }
+}
+
+/** A lombozat (korona) háromszög-statisztikája: a fán látszó korona a repó értékeiből épül. */
+@Composable
+private fun CrownCard(c: CrownStats?, speciesCount: Int) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp).clip(RoundedCornerShape(12.dp)).background(Palette.bg).border(1.dp, Palette.border, RoundedCornerShape(12.dp)).padding(12.dp)) {
+        Text("Lombozat", color = Palette.text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+        if (c == null) {
+            Text("A fa lombkoronája a 3D nézetben a törzs fölött látszik, ha a Fák jelenet nyitva van.", color = Palette.muted, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
+        } else {
+            Text("${c.lobes} lebeny · közel ${c.nearSubdivisions}. finomság: ${fmtInt(c.nearTriangles.toDouble())} háromszög, ${fmtInt(c.nearVertices.toDouble())} csúcs", color = Palette.muted, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
+            Text("távol ${c.farSubdivisions}. finomság: ${fmtInt(c.farTriangles.toDouble())} háromszög · elrejtett (egymásba ágyazott) háromszög: ${fmtInt(c.buriedTriangles.toDouble())}", color = Palette.muted, fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp))
+            if (c.tooBig) Text("Ennyi háromszöggel a korona túl nagy a rajzoláshoz (65 535 csúcs fölött): csökkentsd a finomságot vagy a lebenyek számát.", color = Palette.danger, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
         }
     }
 }

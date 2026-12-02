@@ -9,6 +9,7 @@ import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.ViewConfiguration
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Modifier
@@ -20,6 +21,10 @@ import hu.gamestudio.app.studio.MESH_DISC
 import hu.gamestudio.app.studio.MESH_QUAD
 import hu.gamestudio.app.studio.MESH_SPHERE
 import hu.gamestudio.app.studio.MESH_TORUS
+import hu.gamestudio.app.studio.CrownResult
+import hu.gamestudio.app.studio.CrownStats
+import hu.gamestudio.app.studio.Model
+import hu.gamestudio.app.studio.buildCrown
 import hu.gamestudio.app.studio.MODE_GLOW
 import hu.gamestudio.app.studio.MODE_LIT
 import hu.gamestudio.app.studio.ShaderProgram
@@ -49,23 +54,33 @@ import kotlinx.coroutines.withContext
  * `tree`: a Fák jelenetéhez épített fa; `spec`: a többi elem jelenete (fénypontok, gyűrűk, gömbök).
  */
 @Composable
-fun SceneView(spec: SceneSpec, params: TreeParams?, species: Int, shape: Int, soilBottom: Boolean, bottomInsetPx: Int, resetKey: Int, modifier: Modifier = Modifier, onTap: () -> Unit = {}, shaders: List<ShaderProgram> = emptyList(), realShaders: Boolean = true, powerup: ShaderProgram? = null) {
+fun SceneView(spec: SceneSpec, params: TreeParams?, species: Int, shape: Int, soilBottom: Boolean, bottomInsetPx: Int, resetKey: Int, modifier: Modifier = Modifier, onTap: () -> Unit = {}, shaders: List<ShaderProgram> = emptyList(), realShaders: Boolean = true, powerup: ShaderProgram? = null, groundProgram: ShaderProgram? = null,
+    crownModel: Model? = null, crownEdits: Map<String, Double> = emptyMap(), onCrown: (CrownStats?) -> Unit = {}) {
     // A fa építése háttérszálon fut; csúszka mozgatásakor az előző, még futó számítás eredménye eldobódik.
     val mesh by produceState<TreeMesh?>(null, params, species, shape, soilBottom, spec.kind) {
         value = if (params == null || spec.kind != "tree") null else try {
             withContext(Dispatchers.Default) { buildTree(params, species, shape, BuildOptions(soilBottom = soilBottom)) }
         } catch (c: kotlinx.coroutines.CancellationException) { throw c } catch (t: Throwable) { CrashLog.record("fa-építés", t); null }
     }
+    // A lombozat (korona) a repó értékeiből, szintén háttérszálon; a Fák jelenetében a törzzsel együtt látszik.
+    val crown by produceState<CrownResult?>(null, crownModel, crownEdits, species, spec.kind) {
+        value = if (crownModel == null || spec.kind != "tree") null else try {
+            withContext(Dispatchers.Default) { buildCrown(crownModel, crownEdits, species) }
+        } catch (c: kotlinx.coroutines.CancellationException) { throw c } catch (t: Throwable) { CrashLog.record("lombozat", t); null }
+    }
+    val crownResult = crown
+    LaunchedEffect(crownResult) { onCrown(crownResult?.stats) }
     val current = mesh
     AndroidView(
         modifier = modifier,
         factory = { ctx -> GlView(ctx) },
         update = { v ->
             v.setScene(spec, current)
+            v.setCrown(crownResult?.mesh)
             v.setInset(bottomInsetPx)
             v.resetIfChanged(resetKey)
             v.onTap = onTap
-            v.setShaders(shaders, realShaders, powerup)
+            v.setShaders(shaders, realShaders, powerup, groundProgram)
         },
     )
 }
@@ -109,11 +124,12 @@ private class GlView(ctx: Context) : GLSurfaceView(ctx) {
     }
 
     /** A repó valódi shaderei (a játékbeli kinézethez); `real = false` esetén az egyszerű beépített rajzolás. */
-    fun setShaders(list: List<ShaderProgram>, real: Boolean, powerup: ShaderProgram?) {
-        if (renderer.shaders === list && renderer.realOn == real && renderer.powerup === powerup) return
+    fun setShaders(list: List<ShaderProgram>, real: Boolean, powerup: ShaderProgram?, groundProgram: ShaderProgram?) {
+        if (renderer.shaders === list && renderer.realOn == real && renderer.powerup === powerup && renderer.groundSrcWanted === groundProgram) return
         renderer.shaders = list
         renderer.realOn = real
         renderer.powerup = powerup
+        renderer.groundSrcWanted = groundProgram
         updateMode()
         requestRender()
     }
@@ -143,6 +159,18 @@ private class GlView(ctx: Context) : GLSurfaceView(ctx) {
             if (m != null && kindChanged.not()) renderer.treeTop = (m.topY - TREE_GROUND).toFloat()
         }
         if (first || kindChanged) renderer.frame(spec, m)
+        requestRender()
+    }
+
+    /** A lombozat háló (a törzzsel azonos koordinátákban, TREE_GROUND-ra igazítva). */
+    fun setCrown(m: TreeMesh?) {
+        if (renderer.crownSource === m) return
+        renderer.crownSource = m
+        renderer.crown = if (m == null || m.vertexCount > MAX_VERTICES || m.nor.size != m.pos.size || m.uv.size < m.vertexCount * 2 || m.idx.any { it < 0 || it >= m.vertexCount }) null else try {
+            val pos = m.pos.copyOf()
+            for (i in 0 until pos.size / 3) pos[i * 3 + 1] = pos[i * 3 + 1] - TREE_GROUND.toFloat()
+            buf(pos, m.nor, m.uv, ShortArray(m.idx.size) { m.idx[it].toShort() })
+        } catch (t: Throwable) { CrashLog.record("korona-puffer", t); null }
         requestRender()
     }
 
@@ -192,6 +220,8 @@ private class GlView(ctx: Context) : GLSurfaceView(ctx) {
 private class SceneRenderer : GLSurfaceView.Renderer {
     @Volatile var spec: SceneSpec? = null
     @Volatile var tree: Buf? = null
+    @Volatile var crown: Buf? = null
+    @Volatile var crownSource: TreeMesh? = null
     @Volatile var sourceMesh: TreeMesh? = null
     @Volatile var treeTop = 20f
     @Volatile var insetPx = 0
@@ -224,6 +254,12 @@ private class SceneRenderer : GLSurfaceView.Renderer {
     @Volatile var shaders: List<ShaderProgram> = emptyList()
     @Volatile var realOn = true
     @Volatile var powerup: ShaderProgram? = null
+    @Volatile var groundSrcWanted: ShaderProgram? = null
+    private var groundProg: RepoProgram? = null
+    private var groundSrc: ShaderProgram? = null
+    private var groundXz: FloatBuffer? = null
+    private var groundIdx: ShortBuffer? = null
+    private var groundCount = 0
     private var orb: RepoProgram? = null
     private var orbSrc: ShaderProgram? = null
     private var lastPowerup: ShaderProgram? = null
@@ -266,7 +302,7 @@ private class SceneRenderer : GLSurfaceView.Renderer {
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         // új felület = a régi GL-objektumok elvesztek: a valódi shaderek újraépülnek
-        lit = null; sprite = null; orb = null; litSrc = null; spriteSrc = null; orbSrc = null; lastList = null; softTex = 0; ringTex = 0
+        lit = null; sprite = null; orb = null; groundProg = null; litSrc = null; spriteSrc = null; orbSrc = null; groundSrc = null; lastList = null; softTex = 0; ringTex = 0
         program = link(VERTEX, FRAGMENT)
         aPos = GLES20.glGetAttribLocation(program, "aPos")
         aNor = GLES20.glGetAttribLocation(program, "aNor")
@@ -315,7 +351,7 @@ private class SceneRenderer : GLSurfaceView.Renderer {
         Matrix.setLookAtM(view, 0, ex, ey, ez, tx, ty, tz, 0f, 1f, 0f)
         Matrix.multiplyMM(vp, 0, pv, 0, view, 0)
 
-        try { prepareRepo(fog, ex, ey, ez) } catch (t: Throwable) { lit = null; sprite = null; orb = null; litSrc = null; spriteSrc = null; orbSrc = null; CrashLog.record("valódi shader", t) }
+        try { prepareRepo(fog, ex, ey, ez) } catch (t: Throwable) { lit = null; sprite = null; orb = null; groundProg = null; litSrc = null; spriteSrc = null; orbSrc = null; groundSrc = null; CrashLog.record("valódi shader", t) }
         GLES20.glUseProgram(program)
         GLES20.glUniformMatrix4fv(uVp, 1, false, vp, 0)
         GLES20.glUniform3f(uEye, ex, ey, ez)
@@ -326,10 +362,12 @@ private class SceneRenderer : GLSurfaceView.Renderer {
         // talaj: csak felülről látszik, így a talaj alá is be lehet nézni
         GLES20.glEnable(GLES20.GL_CULL_FACE)
         Matrix.setIdentityM(model, 0)
-        drawBuf(ground, model, SOIL, 1f, 0, 0f)
+        if (!drawGroundReal()) drawBuf(ground, model, SOIL, 1f, 0, 0f)
         GLES20.glDisable(GLES20.GL_CULL_FACE)
         val t = tree
         if (t != null) drawBuf(t, model, BARK, 1f, 3, 0f)
+        val cr = crown
+        if (cr != null) drawCrown(cr)
 
         if (s == null) return
         val now = (SystemClock.uptimeMillis() - t0) / 1000.0
@@ -384,6 +422,65 @@ private class SceneRenderer : GLSurfaceView.Renderer {
 
     // ---- a repó valódi shaderei
 
+    /** A lombkorona: a játékban a lit shader 5-ös módja (lombozat), a Palette.crown színnel, hátlap-eldobással (zárt lebenyek). */
+    private fun drawCrown(b: Buf) {
+        Matrix.setIdentityM(model, 0)
+        GLES20.glEnable(GLES20.GL_CULL_FACE)
+        GLES20.glCullFace(GLES20.GL_BACK)
+        val p = lit
+        if (realOn && p != null) {
+            val m = rpMat
+            m.extra.clear()
+            setLin(CROWN)
+            m.color = linCol
+            m.emissive = 0f; m.alpha = 1f; m.rough = 0.9f; m.mode = 5; m.fogOn = 1f
+            GLES20.glUseProgram(p.id)
+            p.setMaterial(m)
+            b.pos.position(0); b.nor.position(0); b.uv.position(0); b.idx.position(0)
+            p.drawLit(b.pos, b.nor, b.uv, b.idx, b.count, model)
+            GLES20.glUseProgram(program)
+        } else {
+            drawBuf(b, model, CROWN_FALLBACK, 1f, 0, 0f)
+        }
+        GLES20.glDisable(GLES20.GL_CULL_FACE)
+    }
+
+    /** A játék talaja: 113 × 113 csúcsú, 200 m-es rács (Geo.groundGrid), amit a GROUND_VS a domborzat magasságára emel. */
+    private fun drawGroundReal(): Boolean {
+        val p = groundProg ?: return false
+        if (groundXz == null) {
+            val n = 112
+            val xz = FloatArray((n + 1) * (n + 1) * 2)
+            for (j in 0..n) for (i in 0..n) {
+                xz[(j * (n + 1) + i) * 2] = -100f + i * (200f / n)
+                xz[(j * (n + 1) + i) * 2 + 1] = -100f + j * (200f / n)
+            }
+            val idx = ShortArray(n * n * 6)
+            var k = 0
+            for (j in 0 until n) for (i in 0 until n) {
+                val a = j * (n + 1) + i; val b = a + 1; val c = a + n + 1; val d = c + 1
+                idx[k++] = a.toShort(); idx[k++] = c.toShort(); idx[k++] = b.toShort()
+                idx[k++] = b.toShort(); idx[k++] = c.toShort(); idx[k++] = d.toShort()
+            }
+            groundXz = ByteBuffer.allocateDirect(xz.size * 4).order(ByteOrder.nativeOrder()).asFloatBuffer().also { it.put(xz); it.position(0) }
+            groundIdx = ByteBuffer.allocateDirect(idx.size * 2).order(ByteOrder.nativeOrder()).asShortBuffer().also { it.put(idx); it.position(0) }
+            groundCount = idx.size
+        }
+        val gx = groundXz ?: return false
+        val gi = groundIdx ?: return false
+        val m = rpMat
+        m.extra.clear()
+        setLin(spec?.ground ?: floatArrayOf(0.6f, 0.66f, 0.59f))
+        m.color = linCol
+        m.emissive = 0f; m.alpha = 1f; m.rough = 0.95f; m.mode = 3; m.fogOn = 1f
+        gx.position(0); gi.position(0)
+        GLES20.glUseProgram(p.id)
+        p.setMaterial(m)
+        p.drawGround(gx, gi, groundCount)
+        GLES20.glUseProgram(program)
+        return true
+    }
+
     private val linCol = FloatArray(3)
 
     private fun lin(c: Float): Float = if (c <= 0.04045f) c / 12.92f else Math.pow(((c + 0.055f) / 1.055f).toDouble(), 2.4).toFloat()
@@ -408,8 +505,14 @@ private class SceneRenderer : GLSurfaceView.Renderer {
         val list = shaders
         val on = realOn
         val pu = powerup
-        if (list === lastList && on == lastReal && pu === lastPowerup) return
+        val gw = groundSrcWanted
+        if (list === lastList && on == lastReal && pu === lastPowerup && gw === groundSrc) return
         lastList = list; lastReal = on; lastPowerup = pu
+        val wantGround = if (on) gw else null
+        if (!sameSrc(wantGround, groundSrc)) {
+            groundProg?.release(); groundProg = null; groundSrc = wantGround
+            if (wantGround != null) groundProg = buildRepo(wantGround, 0)
+        }
         val wantLit = if (on) pickLit(list) else null
         val wantSprite = if (on) pickSprite(list) else null
         if (!sameSrc(wantLit, litSrc)) {
@@ -432,7 +535,8 @@ private class SceneRenderer : GLSurfaceView.Renderer {
         val lp = lit
         val sp = sprite
         val op = orb
-        if (lp == null && sp == null && op == null) return
+        val gp = groundProg
+        if (lp == null && sp == null && op == null && gp == null) return
         if (softTex == 0) softTex = rpSoftTexture()
         if (ringTex == 0) ringTex = rpRingTexture()
         if (!Matrix.invertM(invVp, 0, vp, 0)) Matrix.setIdentityM(invVp, 0)
@@ -442,6 +546,7 @@ private class SceneRenderer : GLSurfaceView.Renderer {
         lp?.beginFrame(frame, softTex)
         sp?.beginFrame(frame, softTex)
         op?.beginFrame(frame, softTex)
+        gp?.beginFrame(frame, softTex)
     }
 
     /** Igaz, ha az elemet a repó valódi shadere rajzolta ki (gömb/gyűrű/korong: lit; fénypont: sprite). */
@@ -641,6 +746,9 @@ private class SceneRenderer : GLSurfaceView.Renderer {
 
     private companion object {
         val BARK = floatArrayOf(0.42f, 0.30f, 0.20f)
+        /** A játék Palette.crown színe (0x17251c) és egy világosabb, az egyszerű rajzoláshoz. */
+        val CROWN = floatArrayOf(0.090f, 0.145f, 0.110f)
+        val CROWN_FALLBACK = floatArrayOf(0.13f, 0.30f, 0.17f)
         val SOIL = floatArrayOf(0.20f, 0.17f, 0.13f)
 
         const val VERTEX = """

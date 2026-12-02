@@ -65,6 +65,8 @@ import hu.gamestudio.app.domain.AppRelease
 import hu.gamestudio.app.studio.GameElement
 import hu.gamestudio.app.studio.SceneValues
 import hu.gamestudio.app.studio.findShaders
+import hu.gamestudio.app.studio.findShaderSet
+import hu.gamestudio.app.studio.ShaderSet
 import hu.gamestudio.app.studio.buildScene
 import hu.gamestudio.app.studio.treeChangedCount
 
@@ -96,7 +98,8 @@ fun StudioScreen(graph: AppGraph) {
         if (el != null) sceneKind = el.scene
     }
     // Shader-előnézet: a repó shaderei a szerkesztésekkel; a Shader fülön a kiválasztott fut a 3D nézet helyén.
-    val shaders: List<ShaderProgram> = remember(model, edits) { try { model?.let { findShaders(it, edits) } ?: emptyList<ShaderProgram>() } catch (t: Throwable) { CrashLog.record("shader-keresés", t); emptyList<ShaderProgram>() } }
+    val shaderSet: ShaderSet = remember(model, edits) { try { model?.let { findShaderSet(it, edits) } ?: ShaderSet(emptyList(), null) } catch (t: Throwable) { CrashLog.record("shader-keresés", t); ShaderSet(emptyList(), null) } }
+    val shaders: List<ShaderProgram> = shaderSet.programs
     var shaderId by remember { mutableStateOf<String?>(null) }
     // A shader-nézet – az elemek jeleneteihez hasonlóan – a fiók bezárása után is megmarad, amíg egy elem fülét nem nyitod meg.
     var showShader by remember { mutableStateOf(false) }
@@ -132,7 +135,7 @@ fun StudioScreen(graph: AppGraph) {
         if (model != null && shaderProg != null) {
             ShaderView(shaderProg, shaderOv.toMap(), onStatus = { shaderStatus = it }, onTap = { open = null }, modifier = Modifier.fillMaxSize(), bottomInsetPx = benchH, resetKey = resetKey)
         } else if (model != null) {
-            SceneView(spec, if (tree != null && tree.found) species[active] else null, active, shape, tree?.soilBottom ?: false, benchH, resetKey, Modifier.fillMaxSize(), onTap = { open = null }, shaders = shaders, realShaders = realShaders, powerup = shaders.firstOrNull { it.id == powerupShader })
+            SceneView(spec, if (tree != null && tree.found) species[active] else null, active, shape, tree?.soilBottom ?: false, benchH, resetKey, Modifier.fillMaxSize(), onTap = { open = null }, shaders = shaders, realShaders = realShaders, powerup = shaders.firstOrNull { it.id == powerupShader }, groundProgram = shaderSet.ground, crownModel = model, crownEdits = edits, onCrown = { store.crownStats.value = it })
         } else {
             Viewport(Modifier.fillMaxSize(), onTap = { open = null })
         }
@@ -154,13 +157,16 @@ fun StudioScreen(graph: AppGraph) {
             error?.let { Text(it, color = Palette.danger, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp).clickable { store.clearMessages() }) }
             notice?.let { Text(it, color = Palette.text, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp).clickable { store.clearMessages() }) }
         }
-        Workbench(open, { open = if (open == it) null else it }, { open = null }, graph, catalog, shaderUi, Modifier.align(Alignment.BottomCenter).onSizeChanged { benchH = it.height })
+        Workbench(open, { open = if (open == it) null else it }, { open = it }, { open = null }, graph, catalog, shaderUi, Modifier.align(Alignment.BottomCenter).onSizeChanged { benchH = it.height })
         val release = avail
         if (release != null && !dismissed) {
             UpdateDialog(release, status, percent, onLater = { graph.dismissUpdate() }, onDownload = { graph.startUpdate() })
         }
     }
 }
+
+/** A megjeleníthető elemek az Elemek fülön, a többi szám a Kód fülön. */
+private val DISPLAY_IDS = listOf("trees", "atmos", "orbs", "follow", "relics", "gates", "daygates", "holes", "festive")
 
 /** Üres nézet (rács), amíg nincs betöltött repó vagy nincs benne megjeleníthető jelenet. */
 @Composable
@@ -176,7 +182,7 @@ private fun Viewport(modifier: Modifier, onTap: () -> Unit) {
 }
 
 @Composable
-private fun Workbench(open: String?, onSelect: (String) -> Unit, onClose: () -> Unit, graph: AppGraph, catalog: List<GameElement>?, shaderUi: ShaderUi, modifier: Modifier) {
+private fun Workbench(open: String?, onSelect: (String) -> Unit, onSet: (String) -> Unit, onClose: () -> Unit, graph: AppGraph, catalog: List<GameElement>?, shaderUi: ShaderUi, modifier: Modifier) {
     val store = graph.studio
     val model by store.model.collectAsState()
     val edits by store.edits.collectAsState()
@@ -190,6 +196,18 @@ private fun Workbench(open: String?, onSelect: (String) -> Unit, onClose: () -> 
     var drag by remember { mutableStateOf(0f) }
     LaunchedEffect(open) { drag = 0f }
     val dragState = rememberDraggableState { d -> drag = (drag + d).coerceAtLeast(0f) }
+    // Két fül: az Elemek (amit a játékban látsz) és a Kód (minden más szám); mindkettőben belső választósor van.
+    val display = remember(catalog) { DISPLAY_IDS.mapNotNull { id -> catalog?.firstOrNull { it.id == id } } }
+    val code = remember(catalog) { catalog?.filter { it.id !in DISPLAY_IDS }.orEmpty() }
+    val elId = open?.takeIf { it.startsWith("el:") }?.removePrefix("el:")
+    val onDisplay = elId != null && elId in DISPLAY_IDS
+    val onCode = open == "search" || (elId != null && elId !in DISPLAY_IDS)
+    var lastDisplay by remember { mutableStateOf("trees") }
+    var lastCode by remember { mutableStateOf("search") }
+    LaunchedEffect(open) {
+        if (onDisplay && elId != null) lastDisplay = elId
+        if (open == "search") lastCode = "search" else if (onCode && elId != null) lastCode = "el:$elId"
+    }
     Column(modifier.fillMaxWidth().clip(shape).background(Palette.panel).border(1.dp, Palette.border, shape).navigationBarsPadding()) {
         if (open != null) {
             Column(
@@ -215,6 +233,16 @@ private fun Workbench(open: String?, onSelect: (String) -> Unit, onClose: () -> 
                 ) {
                     Box(Modifier.width(40.dp).height(4.dp).clip(RoundedCornerShape(50)).background(Palette.border))
                 }
+                if (onDisplay || onCode) {
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (onDisplay) {
+                            display.forEach { el -> DockChip(el.short, selected = elId == el.id, onClick = { onSet("el:${el.id}") }) }
+                        } else {
+                            DockChip("Keresés", selected = open == "search", onClick = { onSet("search") })
+                            code.forEach { el -> DockChip(el.short, selected = elId == el.id, onClick = { onSet("el:${el.id}") }) }
+                        }
+                    }
+                }
                 when {
                     open == "repo" -> RepoPanel(graph)
                     open == "update" -> UpdatePanel(graph)
@@ -234,10 +262,8 @@ private fun Workbench(open: String?, onSelect: (String) -> Unit, onClose: () -> 
         }
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             DockChip("Repó", selected = open == "repo", onClick = { onSelect("repo") })
-            if (catalog != null) DockChip("Keresés", selected = open == "search", onClick = { onSelect("search") })
-            catalog?.forEach { el ->
-                DockChip(el.short, selected = open == "el:${el.id}", onClick = { onSelect("el:${el.id}") })
-            }
+            if (display.isNotEmpty()) DockChip("Elemek", selected = onDisplay, onClick = { onSelect("el:$lastDisplay") })
+            if (catalog != null) DockChip("Kód", selected = onCode, onClick = { onSelect(lastCode) })
             if (model != null) {
                 val n = edits.size + treeChangedCount(model!!.tree, species)
                 DockChip(if (n > 0) "Változások $n" else "Változások", selected = open == "changes", onClick = { onSelect("changes") })
