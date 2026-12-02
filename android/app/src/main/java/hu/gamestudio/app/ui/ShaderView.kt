@@ -39,9 +39,11 @@ class ShaderStatus(val error: String?, val floats: List<ShaderFloat>)
  */
 @Composable
 fun ShaderView(program: ShaderProgram, overrides: Map<String, Float>, onStatus: (ShaderStatus) -> Unit, onTap: () -> Unit, modifier: Modifier = Modifier, bottomInsetPx: Int = 0, resetKey: Int = 0) {
+    val gl = rememberGlHolder()
+    GlLifecycle(gl)
     AndroidView(
         modifier = modifier,
-        factory = { ctx -> GlShaderView(ctx) },
+        factory = { ctx -> GlShaderView(ctx).also { gl.view = it } },
         update = { v ->
             v.onStatus = onStatus
             v.onTap = onTap

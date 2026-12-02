@@ -43,6 +43,8 @@ A `versionCode` a futás sorszáma (+ az opcionális `VERSION_CODE_OFFSET` vált
 
 **Fa-szerkesztő** (*Fák*): faj- és alakválasztó, háromszögszám (átlag / fa az eredetihez képest), a Meshes.kt TREE_* értékei csoportonként csúszkákkal, és a **Háromszögek csökkentése**: cél-csúszka (25–100%) és gomb fajonként vagy mind a négy fajra. A kereső az oldalszám, körbeosztás, törzstő-sorok és ágak-gyűrűi kombinációi közül azt választja, ami eléri a célt és a legközelebb marad az eredeti fához (távolság a valódi hálón, cm-ben kiírva). Egy régebbi `Meshes.kt` betöltéskor megkapja a `TREE_MIN_SIDES` és `TREE_FLARE_ROWS` tömböt (az alapérték az eredeti viselkedés); ez a kiírt ZIP-ben is benne van.
 
+**Lombozat** (*Fák → Lombozat*): a korona a játék `Geo.treeCanopy` kódja szerint épül mind a 4 fajnál (tölgy, fenyő, ősi fa, nyír), a `Palette.crown` színnel. A kártyán a háromszögszám és egy kapcsoló (lomb a nézetben / csak törzs és ágak); alatta csoportonként minden lombozat-szám magyar névvel: részletesség, felület (dudorok, hullámok), lapítás és dőlés, és az aktív faj csoportjai. A számokat a `studio/CrownParams.kt` keresi meg: a sort számot nem tartalmazó kódrészlet azonosítja, a soron belül a hely dönt, így a játékban átírt értékek is megtalálhatók. Ami nem található, az kimarad, és a kártya kiírja. A csúszkák a repó kódját írják át, így a mentett ZIP-be is bekerülnek.
+
 Átvitt motor (a TS portja, `android/app/src/main/java/hu/gamestudio/app/studio/`):
 
 | Kotlin | TS forrás | Tartalom |

@@ -87,6 +87,7 @@ fun StudioScreen(graph: AppGraph) {
     val busy by store.busy.collectAsState()
     val error by store.error.collectAsState()
     val notice by store.notice.collectAsState()
+    val showCrown by store.showCrown.collectAsState()
     var open by remember { mutableStateOf<String?>(null) }
     var benchH by remember { mutableStateOf(0) }
     // A 3D nézet jelenete a megnyitott elemhez igazodik; elem nélkül marad az utolsó.
@@ -135,7 +136,7 @@ fun StudioScreen(graph: AppGraph) {
         if (model != null && shaderProg != null) {
             ShaderView(shaderProg, shaderOv.toMap(), onStatus = { shaderStatus = it }, onTap = { open = null }, modifier = Modifier.fillMaxSize(), bottomInsetPx = benchH, resetKey = resetKey)
         } else if (model != null) {
-            SceneView(spec, if (tree != null && tree.found) species[active] else null, active, shape, tree?.soilBottom ?: false, benchH, resetKey, Modifier.fillMaxSize(), onTap = { open = null }, shaders = shaders, realShaders = realShaders, powerup = shaders.firstOrNull { it.id == powerupShader }, groundProgram = shaderSet.ground, crownModel = model, crownEdits = edits, onCrown = { store.crownStats.value = it })
+            SceneView(spec, if (tree != null && tree.found) species[active] else null, active, shape, tree?.soilBottom ?: false, benchH, resetKey, Modifier.fillMaxSize(), onTap = { open = null }, shaders = shaders, realShaders = realShaders, powerup = shaders.firstOrNull { it.id == powerupShader }, groundProgram = shaderSet.ground, crownModel = if (showCrown) model else null, crownEdits = edits, onCrown = { store.crownStats.value = it })
         } else {
             Viewport(Modifier.fillMaxSize(), onTap = { open = null })
         }

@@ -3,6 +3,8 @@
     <uses-permission android:name="android.permission.INTERNET"/>
     <!-- OTA: a letöltött APK telepítése (a rendszer ismeretlen forrás engedélyt kér egyszer) -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
+    <!-- A 3D nézet OpenGL ES 3-as környezetet kér, a repó shaderei "#version 300 es"-esek -->
+    <uses-feature android:glEsVersion="0x00030000" android:required="true"/>
 
     <application
         android:name=".GameStudioApp"

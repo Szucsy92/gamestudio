@@ -1,7 +1,6 @@
 package hu.gamestudio.app.studio
 
 import kotlin.math.PI
-import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.max
@@ -24,9 +23,13 @@ class CrownStats(
     val buriedTriangles: Int,
     /** A korona mérete túl nagy a rajzoláshoz (65 535 csúcs fölött). */
     val tooBig: Boolean,
+    /** Hány lombozat-érték található meg a repó kódjában (a többi a játék alapértéke). */
+    val found: Int = 0,
+    val total: Int = CROWN_SPECS.size,
 )
 
-class CrownResult(val mesh: TreeMesh?, val stats: CrownStats)
+/** `color`: a repó Palette.crown színe (megjelenítési térben), a szerkesztésekkel. */
+class CrownResult(val mesh: TreeMesh?, val stats: CrownStats, val color: FloatArray = floatArrayOf(0.090f, 0.145f, 0.110f))
 
 private class Md(val pos: FloatArray, val uv: FloatArray, val idx: IntArray) {
     var nor: FloatArray = FloatArray(pos.size)
@@ -97,91 +100,16 @@ private fun crownHash(x: Int, z: Int, salt: Int): Double {
     return ((h xor (h ushr 16)).toLong() and 0xFFFFFFFFL).toDouble() / 4294967295.0
 }
 
-// ---- a forrásból olvasott értékek
-
-/** A korona összes hangolható száma: a kulcs a szerepe, az érték a (szerkesztett) kód szerinti érték. */
-private class Tune(private val m: Map<String, Double>) {
-    operator fun get(k: String): Double = m.getValue(k)
-    fun f(k: String): Float = m.getValue(k).toFloat()
-    fun i(k: String): Int = Math.round(m.getValue(k)).toInt()
-}
-
-private class LitHit(val lit: Literal, val line: String)
-
-private fun readTune(model: Model, edits: Map<String, Double>): Tune {
-    val out = LinkedHashMap<String, Double>()
-    val file = model.files.values.firstOrNull { it.path.endsWith("Meshes.kt") && it.src.contains("fun treeCanopy") }
-    var hits: List<LitHit> = emptyList()
-    if (file != null) {
-        val a = file.src.indexOf("private fun crownRadius").let { if (it < 0) file.src.indexOf("fun treeCanopy") else it }
-        val b = file.src.indexOf("/** 113 x 113").let { if (it < 0) file.src.length else it }
-        hits = file.byStart.values.filter { !it.glsl && it.start in a until b }.sortedBy { it.start }.map { l ->
-            val ls = file.src.lastIndexOf('\n', l.start - 1) + 1
-            val le = file.src.indexOf('\n', l.end).let { if (it < 0) file.src.length else it }
-            LitHit(l, file.src.substring(ls, le))
-        }
-    }
-    /** A `snippet`-et tartalmazó sorok `stock` értékű számai közül az `nth`-edik (a kód sorrendjében). */
-    fun v(key: String, snippet: String, stock: Double, nth: Int = 0) {
-        var seen = 0
-        for (h in hits) {
-            if (abs(h.lit.value - stock) > 1e-6 || !h.line.contains(snippet)) continue
-            if (seen == nth) { out[key] = edits[h.lit.id] ?: h.lit.value; return }
-            seen++
-        }
-        out[key] = stock
-    }
-    fun decl(key: String, name: String, stock: Double) {
-        val l = model.lits.values.firstOrNull { it.decl == name }
-        out[key] = if (l != null) (edits[l.id] ?: l.value) else stock
-    }
-    decl("nearSub", "CROWN_NEAR_SUBDIVISIONS", 2.0)
-    decl("farSub", "CROWN_FAR_SUBDIVISIONS", 2.0)
-    // a lumpok (crownRadius)
-    val nLine = "val n = sin(x"
-    v("n0", nLine, 5.1); v("n1", nLine, 2.3); v("n2", nLine, 4.7); v("n3", nLine, 3.1); v("n4", nLine, .16); v("n5", nLine, 11.0); v("n6", nLine, 9.0); v("n7", nLine, .05)
-    val lLine = "val lump = sin(x"
-    v("l0", lLine, 2.1); v("l1", lLine, 1.3); v("l2", lLine, 1.7); v("l3", lLine, 2.6); v("l4", lLine, .32); v("l5", lLine, 7.7); v("l6", lLine, 6.1); v("l7", lLine, 8.3); v("l8", lLine, .12)
-    v("floor", "return max(", .35)
-    v("squashLow", "v[1] *= if", .45); v("squashHigh", "v[1] *= if", .8)
-    // dőlés
-    v("leanDir", "val leanDir", .73)
-    v("lean0", "val leanAmt", .018); v("lean1", "val leanAmt", .045); v("lean2", "val leanAmt", .012)
-    // fenyő: 5 egymásra tolt kúpréteg
-    v("tiers", "for (tier in 0 until", 5.0)
-    v("pBase", "val y = 7.8", 7.8); v("pStep", "val y = 7.8", 2.75)
-    v("pRad", "val radius = 4.45", 4.45); v("pRadStep", "val radius = 4.45", .70)
-    v("pJx", "h(20 + tier)", .28); v("pJz", "h(20 + tier)", .28, 1)
-    v("pTiltX", "h(40 + tier)", .025); v("pTiltZ", "h(40 + tier)", .025, 1)
-    v("pYs", "h(40 + tier)", 1.55); v("pYsStep", "h(40 + tier)", .10); v("pZs", "h(40 + tier)", .94)
-    // tölgy és ősfa: középső lebeny + körbe a többi
-    v("lobesAncient", "val lobeCount", 7.0); v("lobesOak", "val lobeCount", 6.0)
-    v("topY", "add(ox(18.0)", 18.0, 1); v("topRand", "add(ox(18.0)", 1.2)
-    val topLine = "if (ancient) 4.0 else 3.35"
-    v("topRxA", topLine, 4.0); v("topRxO", topLine, 3.35); v("topRyA", topLine, 2.65); v("topRyO", topLine, 3.0); v("topRzA", topLine, 4.1); v("topRzO", topLine, 3.45)
-    v("angJit", "val angle", .48)
-    val spLine = "val spread"
-    v("spA", spLine, 3.1); v("spO", spLine, 2.7); v("spRA", spLine, 1.65); v("spRO", spLine, 1.25)
-    val yLine = "val y = (if (ancient)"
-    v("yA", yLine, 12.0); v("yO", yLine, 11.5); v("yRand", yLine, 2.5)
-    val rLine = "val r = (if (ancient)"
-    v("rA", rLine, 3.1); v("rO", rLine, 2.65); v("rRA", rLine, 1.25); v("rRO", rLine, .95)
-    v("rotX", "h(83 + c) - .5", .75); v("rotZ", "h(83 + c) - .5", .75, 1)
-    val sLine = "r * (.84 + h(85 + c)"
-    v("sx0", sLine, .84); v("sx1", sLine, .30); v("sy0", sLine, .72); v("sy1", sLine, .28); v("sz0", sLine, .84, 1); v("sz1", sLine, .30, 1)
-    return Tune(out)
-}
-
 // ---- a háló
 
-private fun crownRadius(t: Tune, x: Float, y: Float, z: Float): Float {
+private fun crownRadius(t: CrownTune, x: Float, y: Float, z: Float): Float {
     val n = sin(x * t.f("n0") + y * t.f("n1")) * sin(z * t.f("n2") - y * t.f("n3")) * t.f("n4") + sin(x * t.f("n5") + z * t.f("n6")) * t.f("n7")
     val lump = sin(x * t.f("l0") + t.f("l1")) * sin(z * t.f("l2") + y * t.f("l3")) * t.f("l4") +
         sin(y * t.f("l5") + x * t.f("l6")) * cos(z * t.f("l7")) * t.f("l8")
     return max(t.f("floor"), 1 + n + lump)
 }
 
-private fun crownMd(t: Tune, subdivisions: Int): Md {
+private fun crownMd(t: CrownTune, subdivisions: Int): Md {
     val g = icosphere(subdivisions)
     for (i in 0 until g.vertexCount) {
         val x = g.pos[i * 3]; val y = g.pos[i * 3 + 1]; val z = g.pos[i * 3 + 2]
@@ -192,7 +120,7 @@ private fun crownMd(t: Tune, subdivisions: Int): Md {
     return g
 }
 
-private fun crownLodMd(t: Tune, near: Int, far: Int): Md {
+private fun crownLodMd(t: CrownTune, near: Int, far: Int): Md {
     val hi = crownMd(t, near)
     if (far >= near) return hi
     val lo = icosphere(far)
@@ -218,7 +146,7 @@ private fun composeYXZ(out: FloatArray, px: Double, py: Double, pz: Double, ex: 
     out[12] = px.toFloat(); out[13] = py.toFloat(); out[14] = pz.toFloat(); out[15] = 1f
 }
 
-private fun insideLobe(t: Tune, m: FloatArray, x: Float, y: Float, z: Float): Boolean {
+private fun insideLobe(t: CrownTune, m: FloatArray, x: Float, y: Float, z: Float): Boolean {
     val dx = x - m[12]; val dy = y - m[13]; val dz = z - m[14]
     val lx = (m[0] * dx + m[1] * dy + m[2] * dz) / (m[0] * m[0] + m[1] * m[1] + m[2] * m[2])
     val ly0 = (m[4] * dx + m[5] * dy + m[6] * dz) / (m[4] * m[4] + m[5] * m[5] + m[6] * m[6])
@@ -263,7 +191,7 @@ private fun merge(parts: List<Pair<Md, FloatArray>>): Md {
 }
 
 /** Az egymás belsejébe ágyazott háromszögek elhagyása: csak a lebenyek uniójának külső héja marad. */
-private fun prune(t: Tune, merged: Md, parts: List<Pair<Md, FloatArray>>): Merged {
+private fun prune(t: CrownTune, merged: Md, parts: List<Pair<Md, FloatArray>>): Merged {
     if (parts.size < 2) return Merged(merged, 0)
     val base = IntArray(parts.size)
     var ib = 0
@@ -304,10 +232,10 @@ private fun prune(t: Tune, merged: Md, parts: List<Pair<Md, FloatArray>>): Merge
     return Merged(Md(pos, uv, idx).also { it.nor = nor }, (merged.idx.size - kept) / 3)
 }
 
-private fun canopy(t: Tune, variant: Int, crownMesh: Md): Pair<Merged, Int> {
+private fun canopy(t: CrownTune, variant: Int, crownMesh: Md): Pair<Merged, Int> {
     val parts = ArrayList<Pair<Md, FloatArray>>(8)
     fun h(salt: Int) = crownHash(variant, 0, salt)
-    val leanAmt = doubleArrayOf(t["lean0"], t["lean1"], t["lean2"])[variant.coerceIn(0, 2)]
+    val leanAmt = doubleArrayOf(t["lean0"], t["lean1"], t["lean2"], t["lean3"])[variant.coerceIn(0, 3)]
     val lx = cos(t["leanDir"]) * leanAmt
     val lz = sin(t["leanDir"]) * leanAmt
     fun ox(hh: Double) = -hh * lz
@@ -324,6 +252,16 @@ private fun canopy(t: Tune, variant: Int, crownMesh: Md): Pair<Merged, Int> {
             val radius = t["pRad"] - tier * t["pRadStep"]
             add((h(20 + tier) - .5) * t["pJx"], y, (h(30 + tier) - .5) * t["pJz"],
                 t["pTiltX"], h(40 + tier) * PI * 2, t["pTiltZ"], radius, t["pYs"] - tier * t["pYsStep"], radius * t["pZs"])
+        }
+    } else if (variant == 3) {
+        // nyír: magas, keskeny korona, különálló függőleges lebenyekkel
+        add(0.0, t["bTopY"], 0.0, .02, h(83) * PI * 2, -.02, t["bTopRx"], t["bTopRy"], t["bTopRz"])
+        val lobes = max(1, t.i("bLobes"))
+        for (c in 0 until lobes) {
+            val a = c / lobes.toDouble() * PI * 2 + h(74 + c) * t["bAngJit"]
+            val spread = t["bSp"] + h(81 + c) * t["bSpR"]
+            add(cos(a) * spread, t["bY"] + h(71 + c) * t["bYR"], sin(a) * spread,
+                t["bRotX"], a, t["bRotZ"], t["bRx"], t["bRy"], t["bRz"])
         }
     } else {
         val ancient = variant == 2
@@ -345,15 +283,21 @@ private fun canopy(t: Tune, variant: Int, crownMesh: Md): Pair<Merged, Int> {
 
 /** A választott faj lombkoronája a repó (szerkesztett) értékeivel, a háromszög-statisztikával együtt. */
 fun buildCrown(model: Model, edits: Map<String, Double>, species: Int): CrownResult? {
-    val t = readTune(model, edits)
-    val variant = species.coerceIn(0, 2)
+    val t = readCrownTune(model, edits)
+    // a játékban a korona változata a faj sorszáma: 0 tölgy, 1 fenyő, 2 ősi fa, 3 nyír (CROWN_KINDS[species])
+    val variant = species.coerceIn(0, 3)
+    val color = SceneValues(model, edits).color("crown", 0x17251c)
     val near = t.i("nearSub").coerceIn(0, 5)
     val far = t.i("farSub").coerceIn(0, 5)
-    val lobesEstimate = if (variant == 1) t.i("tiers").coerceIn(1, 12) else max(1, t.i(if (variant == 2) "lobesAncient" else "lobesOak")) + 1
+    val lobesEstimate = when (variant) {
+        1 -> t.i("tiers").coerceIn(1, 12)
+        3 -> max(1, t.i("bLobes")) + 1
+        else -> max(1, t.i(if (variant == 2) "lobesAncient" else "lobesOak")) + 1
+    }
     val vertsPerLobe = 10 * Math.pow(4.0, near.toDouble()).toInt() + 2
     if (lobesEstimate.toLong() * vertsPerLobe > 65535L) {
         val tri = lobesEstimate * 20 * Math.pow(4.0, near.toDouble()).toInt()
-        return CrownResult(null, CrownStats(lobesEstimate, near, far, tri, tri, lobesEstimate * vertsPerLobe, 0, true))
+        return CrownResult(null, CrownStats(lobesEstimate, near, far, tri, tri, lobesEstimate * vertsPerLobe, 0, true, t.found), color)
     }
     val nearMesh = crownMd(t, near)
     val (nearM, lobes) = canopy(t, variant, nearMesh)
@@ -364,6 +308,7 @@ fun buildCrown(model: Model, edits: Map<String, Double>, species: Int): CrownRes
     val mesh = TreeMesh(md.pos, md.nor, md.uv, md.idx, top, 0, 0)
     return CrownResult(
         mesh,
-        CrownStats(lobes, near, far, md.idx.size / 3, farM.md.idx.size / 3, md.vertexCount, nearM.buried, false),
+        CrownStats(lobes, near, far, md.idx.size / 3, farM.md.idx.size / 3, md.vertexCount, nearM.buried, false, t.found),
+        color,
     )
 }

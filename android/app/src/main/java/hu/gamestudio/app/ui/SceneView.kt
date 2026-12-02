@@ -71,12 +71,14 @@ fun SceneView(spec: SceneSpec, params: TreeParams?, species: Int, shape: Int, so
     val crownResult = crown
     LaunchedEffect(crownResult) { onCrown(crownResult?.stats) }
     val current = mesh
+    val gl = rememberGlHolder()
+    GlLifecycle(gl)
     AndroidView(
         modifier = modifier,
-        factory = { ctx -> GlView(ctx) },
+        factory = { ctx -> GlView(ctx).also { gl.view = it } },
         update = { v ->
             v.setScene(spec, current)
-            v.setCrown(crownResult?.mesh)
+            v.setCrown(crownResult?.mesh, crownResult?.color)
             v.setInset(bottomInsetPx)
             v.resetIfChanged(resetKey)
             v.onTap = onTap
@@ -163,7 +165,8 @@ private class GlView(ctx: Context) : GLSurfaceView(ctx) {
     }
 
     /** A lombozat háló (a törzzsel azonos koordinátákban, TREE_GROUND-ra igazítva). */
-    fun setCrown(m: TreeMesh?) {
+    fun setCrown(m: TreeMesh?, color: FloatArray?) {
+        if (color != null && !color.contentEquals(renderer.crownColor)) { renderer.crownColor = color.copyOf(); requestRender() }
         if (renderer.crownSource === m) return
         renderer.crownSource = m
         renderer.crown = if (m == null || m.vertexCount > MAX_VERTICES || m.nor.size != m.pos.size || m.uv.size < m.vertexCount * 2 || m.idx.any { it < 0 || it >= m.vertexCount }) null else try {
@@ -222,6 +225,8 @@ private class SceneRenderer : GLSurfaceView.Renderer {
     @Volatile var tree: Buf? = null
     @Volatile var crown: Buf? = null
     @Volatile var crownSource: TreeMesh? = null
+    /** A repó Palette.crown színe (megjelenítési térben). */
+    @Volatile var crownColor: FloatArray = CROWN
     @Volatile var sourceMesh: TreeMesh? = null
     @Volatile var treeTop = 20f
     @Volatile var insetPx = 0
@@ -431,7 +436,7 @@ private class SceneRenderer : GLSurfaceView.Renderer {
         if (realOn && p != null) {
             val m = rpMat
             m.extra.clear()
-            setLin(CROWN)
+            setLin(crownColor)
             m.color = linCol
             m.emissive = 0f; m.alpha = 1f; m.rough = 0.9f; m.mode = 5; m.fogOn = 1f
             GLES20.glUseProgram(p.id)
@@ -440,7 +445,7 @@ private class SceneRenderer : GLSurfaceView.Renderer {
             p.drawLit(b.pos, b.nor, b.uv, b.idx, b.count, model)
             GLES20.glUseProgram(program)
         } else {
-            drawBuf(b, model, CROWN_FALLBACK, 1f, 0, 0f)
+            drawBuf(b, model, brighten(crownColor), 1f, 0, 0f)
         }
         GLES20.glDisable(GLES20.GL_CULL_FACE)
     }
@@ -746,9 +751,10 @@ private class SceneRenderer : GLSurfaceView.Renderer {
 
     private companion object {
         val BARK = floatArrayOf(0.42f, 0.30f, 0.20f)
-        /** A játék Palette.crown színe (0x17251c) és egy világosabb, az egyszerű rajzoláshoz. */
+        /** A játék Palette.crown alapszíne (0x17251c); a repóból olvasott szín ezt váltja. */
         val CROWN = floatArrayOf(0.090f, 0.145f, 0.110f)
-        val CROWN_FALLBACK = floatArrayOf(0.13f, 0.30f, 0.17f)
+        /** Az egyszerű rajzoláshoz világosított lombszín (az alapszínből ugyanazt adja, mint korábban a 0.13/0.30/0.17). */
+        fun brighten(c: FloatArray) = floatArrayOf((c[0] * 1.45f).coerceAtMost(1f), (c[1] * 2.05f).coerceAtMost(1f), (c[2] * 1.55f).coerceAtMost(1f))
         val SOIL = floatArrayOf(0.20f, 0.17f, 0.13f)
 
         const val VERTEX = """

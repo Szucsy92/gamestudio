@@ -45,6 +45,8 @@
 - [x] Motor 2. lépés: fa-háló, fa-szerkesztő, háromszög-optimalizáló (natív), golden tesztekkel
 - [x] 3D nézet (OpenGL ES) a fákhoz
 - [x] Játékelem-alapú katalógus (minden szám a hozzá tartozó elem alatt), keresés, szabad kamera, jelenetek a gömbökhöz, ereklyékhez, kapukhoz, nap kapuhoz, fekete lyukhoz, erdei fényekhez, pollenhez/párához
+- [x] Lombozat (korona) mind a 4 fajnál a játék kódja szerint (a nyír saját koronát kap), szín a Palette.crown-ból
+- [x] Lombozat hangolása: Fák → Lombozat, magyar nevű csúszkák csoportonként (részletesség, felület, lapítás/dőlés, fajonként), ki-/bekapcsolás a nézetben; a játékban átírt értékek is megtalálhatók (hely szerint)
 - [ ] Pontosabb jelenetek (az ég, a talaj és a fények valódi shaderei szerint), elemenkénti magyar sorcímkék
 - [ ] Motor 4. lépés: elemző/törlőmotor, törlő gombok, visszavonás
 

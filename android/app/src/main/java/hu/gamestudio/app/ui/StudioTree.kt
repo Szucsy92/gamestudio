@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -32,7 +33,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import hu.gamestudio.app.studio.BuildOptions
+import hu.gamestudio.app.studio.CROWN_GROUPS
+import hu.gamestudio.app.studio.CrownControl
 import hu.gamestudio.app.studio.CrownStats
+import hu.gamestudio.app.studio.crownControls
 import hu.gamestudio.app.studio.Group
 import hu.gamestudio.app.studio.LOD_KEYS
 import hu.gamestudio.app.studio.Model
@@ -84,13 +88,25 @@ internal fun TreePanel(model: Model, store: StudioStore, extraGroups: List<Group
     val crown by store.crownStats.collectAsState()
     var open by remember { mutableStateOf(setOf<String>()) }
     var openExtra by remember { mutableStateOf(setOf<String>()) }
+    var openCrown by remember { mutableStateOf(setOf<String>()) }
+    val showCrown by store.showCrown.collectAsState()
+    val crownCtl = remember(model, edits) { crownControls(model, edits) }
     val p = species[active]
     val base = tree.species[active]
 
     if (!tree.found) {
-        Column(Modifier.fillMaxWidth().padding(20.dp)) {
-            Text("Fák", color = Palette.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-            Text("Ebben a repóban a Meshes.kt nem tartalmaz hangolható fa-szakaszt (TREE_* tömbök).", color = Palette.muted, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
+        // fa-szakasz (TREE_* tömbök) nélkül is hangolható a lombozat, ha a repóban megvan a kódja
+        LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp)) {
+            item(key = "head") {
+                Column {
+                    Text("Fák", color = Palette.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Ebben a repóban a Meshes.kt nem tartalmaz hangolható fa-szakaszt (TREE_* tömbök).", color = Palette.muted, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for (sp in SPECIES.indices) DockChip(SPECIES[sp].label, selected = sp == active, onClick = { store.setActiveSpecies(sp) })
+                    }
+                }
+            }
+            crownItems(crownCtl, crown, active, showCrown, openCrown, { openCrown = if (it in openCrown) openCrown - it else openCrown + it }, store)
         }
         return
     }
@@ -142,7 +158,8 @@ internal fun TreePanel(model: Model, store: StudioStore, extraGroups: List<Group
                 )
             }
         }
-        item(key = "crown") { CrownCard(crown, tree.count) }
+        crownItems(crownCtl, crown, active, showCrown, openCrown, { openCrown = if (it in openCrown) openCrown - it else openCrown + it }, store)
+        item(key = "trunk-title") { Text("Törzs, gyökerek, ágak", color = Palette.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 16.dp, bottom = 4.dp)) }
         items(items, key = { it.key }) { item ->
             when (item) {
                 is TLod -> LodCard(model, store, busy != null)
@@ -158,7 +175,7 @@ internal fun TreePanel(model: Model, store: StudioStore, extraGroups: List<Group
             }
         }
         if (extra.isNotEmpty()) {
-            item(key = "extra-title") { Text("Lombozat (korona) és további számok a fák kódjában – minden szám átírható, a fán azonnal látszik", color = Palette.text, fontSize = 12.sp, modifier = Modifier.padding(top = 16.dp, bottom = 4.dp)) }
+            item(key = "extra-title") { Text("További számok a fák kódjában – minden szám átírható, a fán azonnal látszik", color = Palette.text, fontSize = 12.sp, modifier = Modifier.padding(top = 16.dp, bottom = 4.dp)) }
             items(extra, key = { "x" + it.key }) { item ->
                 when (item) {
                     is Head -> GroupHeader(item) { openExtra = if (item.group.id in openExtra) openExtra - item.group.id else openExtra + item.group.id }
@@ -169,18 +186,80 @@ internal fun TreePanel(model: Model, store: StudioStore, extraGroups: List<Group
     }
 }
 
-/** A lombozat (korona) háromszög-statisztikája: a fán látszó korona a repó értékeiből épül. */
+/**
+ * A Lombozat szakasz: a korona háromszög-statisztikája, ki-/bekapcsolás a nézetben, és a lomb minden hangolható száma
+ * csoportonként (a közös csoportok és az aktív faj csoportjai). A csúszkák a repó számait írják át, így a mentett ZIP-be is
+ * bekerülnek; a 3D nézet azonnal frissül.
+ */
+private fun LazyListScope.crownItems(
+    controls: List<CrownControl>, stats: CrownStats?, species: Int, show: Boolean, open: Set<String>, onToggle: (String) -> Unit, store: StudioStore,
+) {
+    item(key = "crown") { CrownCard(stats, show, controls.isNotEmpty(), onShow = { store.showCrown.value = it }) }
+    for ((gid, label, only) in CROWN_GROUPS) {
+        if (only != null && species !in only) continue
+        val list = controls.filter { it.spec.group == gid }
+        if (list.isEmpty()) continue
+        val isOpen = gid in open
+        val changed = list.count { it.changed }
+        item(key = "cg:$gid") {
+            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { onToggle(gid) }, verticalAlignment = Alignment.CenterVertically) {
+                Text(if (isOpen) "▾" else "▸", color = Palette.muted, fontSize = 14.sp, modifier = Modifier.padding(end = 8.dp))
+                Text(label, color = Palette.text, fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                if (changed > 0) Text("$changed", color = Palette.bg, fontSize = 11.sp, modifier = Modifier.clip(RoundedCornerShape(50)).background(Palette.accent).padding(horizontal = 7.dp, vertical = 1.dp))
+            }
+        }
+        if (isOpen) items(list, key = { "cp:" + it.spec.key }) { c -> CrownRow(c, store) }
+    }
+}
+
 @Composable
-private fun CrownCard(c: CrownStats?, speciesCount: Int) {
+private fun CrownCard(c: CrownStats?, show: Boolean, hasCode: Boolean, onShow: (Boolean) -> Unit) {
     Column(Modifier.fillMaxWidth().padding(vertical = 8.dp).clip(RoundedCornerShape(12.dp)).background(Palette.bg).border(1.dp, Palette.border, RoundedCornerShape(12.dp)).padding(12.dp)) {
-        Text("Lombozat", color = Palette.text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-        if (c == null) {
-            Text("A fa lombkoronája a 3D nézetben a törzs fölött látszik, ha a Fák jelenet nyitva van.", color = Palette.muted, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Lombozat", color = Palette.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            Text("a nézetben", color = Palette.muted, fontSize = 12.sp, modifier = Modifier.padding(end = 8.dp))
+            Switch(checked = show, onCheckedChange = onShow)
+        }
+        if (!hasCode) {
+            Text("A repóban nem található a lombozat kódja (Geo.treeCanopy), ezért a lomb a játék alapértékeivel látszik, és nem hangolható.", color = Palette.danger, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
+        }
+        if (!show) {
+            Text("Kikapcsolva: a törzs és az ágak takarás nélkül látszanak.", color = Palette.muted, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
+        } else if (c == null) {
+            Text("A lomb a 3D nézetben a törzs fölött látszik, ha a Fák jelenet nyitva van.", color = Palette.muted, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
         } else {
             Text("${c.lobes} lebeny · közel ${c.nearSubdivisions}. finomság: ${fmtInt(c.nearTriangles.toDouble())} háromszög, ${fmtInt(c.nearVertices.toDouble())} csúcs", color = Palette.muted, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
             Text("távol ${c.farSubdivisions}. finomság: ${fmtInt(c.farTriangles.toDouble())} háromszög · elrejtett (egymásba ágyazott) háromszög: ${fmtInt(c.buriedTriangles.toDouble())}", color = Palette.muted, fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp))
+            if (hasCode && c.found < c.total) Text("${c.total - c.found} lombozat-érték nem található a repó kódjában: ezeknél a játék alapértéke látszik.", color = Palette.muted, fontSize = 11.sp, modifier = Modifier.padding(top = 2.dp))
             if (c.tooBig) Text("Ennyi háromszöggel a korona túl nagy a rajzoláshoz (65 535 csúcs fölött): csökkentsd a finomságot vagy a lebenyek számát.", color = Palette.danger, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
         }
+    }
+}
+
+private fun quantizeCrown(x: Double, c: CrownControl): Double {
+    if (c.spec.int) return x.roundToLong().toDouble()
+    return clean(((x - c.min) / c.spec.step).roundToLong() * c.spec.step + c.min)
+}
+
+@Composable
+private fun CrownRow(c: CrownControl, store: StudioStore) {
+    val s = c.spec
+    val steps = if (s.int && (c.max - c.min) / s.step <= 100) ((c.max - c.min) / s.step).toInt() - 1 else 0
+    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(s.label, color = Palette.text, fontSize = 14.sp)
+                if (s.hint != null) Text(s.hint, color = Palette.muted, fontSize = 11.sp)
+            }
+            Text(fmt(c.value, s.int) + (s.unit?.let { " $it" } ?: ""), color = if (c.changed) Palette.accent else Palette.muted, fontSize = 13.sp)
+            if (c.changed) Text("↺", color = Palette.accent, fontSize = 18.sp, modifier = Modifier.clickable { store.revert(c.ids) }.padding(horizontal = 10.dp, vertical = 6.dp))
+        }
+        Slider(
+            value = c.value.toFloat().coerceIn(c.min.toFloat(), c.max.toFloat()),
+            onValueChange = { f -> val v = quantizeCrown(f.toDouble(), c); store.setValues(c.ids.map { it to v }) },
+            valueRange = c.min.toFloat()..c.max.toFloat(),
+            steps = maxOf(0, steps),
+        )
     }
 }
 

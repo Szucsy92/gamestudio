@@ -9,6 +9,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
@@ -38,6 +39,8 @@ class StudioStore(private val app: Application, private val scope: CoroutineScop
     private val guardFile = File(app.filesDir, "restore.guard")
     /** A kiválasztott fa lombkoronájának háromszög-statisztikája (a 3D nézet számolja, a Fák panel mutatja). */
     val crownStats = MutableStateFlow<CrownStats?>(null)
+    /** A lombozat látszik-e a 3D nézetben (kikapcsolva a törzs és az ágak takarás nélkül láthatók). */
+    val showCrown = MutableStateFlow(true)
     private var saveJob: Job? = null
     private var started = false
 
@@ -92,22 +95,32 @@ class StudioStore(private val app: Application, private val scope: CoroutineScop
     fun openRepo(uri: Uri) {
         scope.launch(Dispatchers.Default) {
             busy.value = "Repó beolvasása…"; error.value = null
+            // Az új ZIP előbb egy ideiglenes fájlba kerül: a mentett repó (és a vele épült modell) csak sikeres beolvasás után cserélődik.
+            // Különben egy hibás ZIP felülírná a repo.zip-et, miközben a régi modell marad: a mentés rossz ZIP-et írna, és a
+            // következő indításkor a szerkesztések is elvesznének.
+            val incoming = File(app.filesDir, "repo.incoming.zip")
             try {
                 val name = displayName(uri) ?: "repo.zip"
-                app.contentResolver.openInputStream(uri)!!.use { inp -> repoFile.outputStream().use { inp.copyTo(it) } }
-                val data = repoFile.inputStream().buffered().use { parseRepoZip(it, name.removeSuffix(".zip"), repoFile.length()) }
+                val input = app.contentResolver.openInputStream(uri) ?: throw java.io.IOException("a fájl nem olvasható")
+                input.use { inp -> incoming.outputStream().use { inp.copyTo(it) } }
+                val data = incoming.inputStream().buffered().use { parseRepoZip(it, name.removeSuffix(".zip"), incoming.length()) }
                 busy.value = "Számok keresése…"
                 val m = buildModel(data.texts)
-                species.value = m.tree.species; activeSpecies.value = 0; shape.value = 0; lodResults.value = emptyList()
                 busy.value = "Elemek rendezése…"
-                catalog.value = buildGameCatalog(m)
+                val cat = buildGameCatalog(m)
                 runCatching { guardFile.writeText("1") }
+                if (!incoming.renameTo(repoFile)) {
+                    incoming.copyTo(repoFile, overwrite = true)
+                    incoming.delete()
+                }
+                species.value = m.tree.species; activeSpecies.value = 0; shape.value = 0; lodResults.value = emptyList()
+                catalog.value = cat
                 repo.value = data; model.value = m; edits.value = emptyMap()
                 save()
                 notice.value = "${m.lits.size} szám a ${m.files.size} Kotlin fájlban."
             } catch (e: Throwable) {
-                error.value = "A repó nem nyitható meg: ${e.message}"
-            } finally { busy.value = null }
+                error.value = "A repó nem nyitható meg: ${e.message}" + if (repo.value != null) " (a korábbi repó maradt betöltve)" else ""
+            } finally { incoming.delete(); busy.value = null }
         }
     }
 
@@ -138,7 +151,7 @@ class StudioStore(private val app: Application, private val scope: CoroutineScop
     // ---- fa-szerkesztő
 
     fun setParam(sp: Int, key: PK, value: Double) {
-        species.value = species.value.mapIndexed { i, p -> if (i == sp) p.with(key to value) else p }
+        species.update { list -> list.mapIndexed { i, p -> if (i == sp) p.with(key to value) else p } }
         save()
     }
 
@@ -163,13 +176,10 @@ class StudioStore(private val app: Application, private val scope: CoroutineScop
             busy.value = "Háromszögek csökkentése…"
             try {
                 val out = ArrayList<Pair<Int, LodResult>>()
-                var next = current
-                for (sp in list) {
-                    val r = reduceTree(m.tree.species[sp], current[sp], sp, LodOptions(target, m.tree.available, m.tree.soilBottom))
-                    next = next.mapIndexed { i, p -> if (i == sp) p.with(*r.knobs.map { (k, v) -> k to v }.toTypedArray()) else p }
-                    out.add(sp to r)
-                }
-                species.value = next
+                for (sp in list) out.add(sp to reduceTree(m.tree.species[sp], current[sp], sp, LodOptions(target, m.tree.available, m.tree.soilBottom)))
+                // Az eredmény (csak a felbontás-értékek) a MOSTANI állapotra kerül: a számítás közben mozgatott csúszkák nem vesznek el.
+                val bySp = out.toMap()
+                species.update { now -> now.mapIndexed { i, p -> bySp[i]?.let { r -> p.with(*r.knobs.map { (k, v) -> k to v }.toTypedArray()) } ?: p } }
                 lodResults.value = out
                 save()
             } catch (t: Throwable) {
