@@ -21,6 +21,28 @@ android/app/src/main/java/hu/gamestudio/app/
 | OTA frissítés felugró ablakkal | induláskor és előtérbe lépéskor (legfeljebb 10 percenként) az app lekéri a legújabb kiadást; ha újabb, **„Új frissítés elérhető”** ablak jön *Később* / *Letöltés* gombbal; a letöltés után a rendszer telepítője kéri a megerősítést. Kézi keresés: *Frissítés* fül |
 | Egy teljes képernyős app | egyetlen `MainActivity`; `enableEdgeToEdge` átlátszó állapot- és navigációs sávval (scrim nélkül, `isNavigationBarContrastEnforced = false`), kivágásos kijelzőn is (`shortEdges`). A 3D nézet a rendszersávok alá is kiterjed, minden vezérlő az alsó munkaasztalon van (`navigationBarsPadding`) |
 
+## A beépített játék (a 3D nézet maga a játék)
+
+A stúdió buildje a játék repóját (`Szucsy92/woodland-weave-run`, alapból a `main` ág) is beépíti, így a 3D nézetben a játék
+saját renderelője fut (GameRenderer, Meshes, Shaders, PostFx, Simulation – pontosan a játék kinézete), és minden szám élőben állítható.
+
+- **gamegen** (`android/gamegen`, minden build előtt fut): a játék forrásában minden hangolható számot `GT.f(sorszám, eredeti)`-re
+  cserél (GLSL-ben `${GT.g(…)}`), az objektum- és fájlszintű értékeket getterré alakítja, a `const`-ot elhagyja, és a
+  `GameEngine.frame()` végére beteszi a stúdió kamerájának kampóját. Mellé teszi a repó pillanatképét (`assets/game/repo.zip`) – ez
+  lesz a stúdió alap-repója –, a hangokat és a textúrákat. Amíg a stúdió nem állít egy számon, a játék eredeti értéke fut.
+- A csúszkák literál-azonosítói a beépített pillanatképhez tartoznak: a játék-nézet csak a **beépített játékkal** élő (a *Repó* lapon
+  betölthető, ha közben másik ZIP van nyitva). Egy szám változása azonnal látszik, ha a játék minden képkockában olvassa; ha csak
+  induláskor (háló, shader, világ), a játék-nézet magától újraépül (~1–2 s).
+- **Nézet**: egy ujj forgat, két ujj közelít és eltol; fent a célok (Erdő, Fa, Kapu, Napkapu, Ereklye, Fekete lyuk) – egy elem
+  megnyitásakor a kamera magától rááll. *▶ Futás*: valódi futás a játék kamerájával (a húzás kormányoz); napszak és játékmód választható.
+- **Kimenet**: *Módosított ZIP mentése* (a teljes repó + `GameStudio/CHANGES.md`, `changes.patch`, `revert.patch`), *Patch mentése*
+  (git-szerű diff, a játék repójában `git apply`), *Visszaállító patch*.
+- **CI**: a workflow a játék repóját a `game/` mappába csekkolja ki (Run workflow → *game_ref*: ág/címke/commit). Ha a Kotlin fordító egy
+  cserélt számot nem fogad el (pl. Long paraméter), a `tools/build-with-game.sh` a hibából kizárja (`gamegen/exclude.txt`, a futás
+  naplójában listázva) és újrafordít. A játék repója egy új build után `repository_dispatch` (`game-updated`) eseménnyel automatikusan
+  újraépítheti a stúdiót (ehhez a játék repójában egy GameStudióra írási joggal bíró token kell).
+- Helyben: a játék repóját tedd a `game/` mappába (vagy `GAME_DIR=<mappa>`); nélküle a stúdió beépített játék nélkül fordul.
+
 ## Első beüzemelés (egyszer)
 
 1. **Aláírókulcs**: Actions → *Aláírókulcs készítése* → Run workflow. A futás végén az `signing-key` artifactban van a `keystore.base64` és a `secrets.txt`.

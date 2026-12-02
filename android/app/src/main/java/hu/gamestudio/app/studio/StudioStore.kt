@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
+import hu.gamestudio.app.live.EmbeddedGame
 
 /**
  * A stúdió állapota: a betöltött repó, a belőle épített modell, a szerkesztések és a fa-szerkesztő értékei.
@@ -41,6 +42,8 @@ class StudioStore(private val app: Application, private val scope: CoroutineScop
     val crownStats = MutableStateFlow<CrownStats?>(null)
     /** A lombozat látszik-e a 3D nézetben (kikapcsolva a törzs és az ágak takarás nélkül láthatók). */
     val showCrown = MutableStateFlow(true)
+    /** A betöltött repó a beépített játék pillanatképe-e (csak ekkor élő a játék-nézet hangolása). */
+    val embedded = MutableStateFlow(false)
     private var saveJob: Job? = null
     private var started = false
 
@@ -48,7 +51,7 @@ class StudioStore(private val app: Application, private val scope: CoroutineScop
     fun restore() {
         if (started) return
         started = true
-        if (!repoFile.exists()) return
+        if (!repoFile.exists()) { if (EmbeddedGame.available) openEmbedded(); return }
         // Ha az előző indításnál a repó betöltése után összeomlott az app, a mentett repót nem töltjük vissza magától (különben minden indításkor újra összeomlana).
         if (guardFile.exists()) {
             runCatching {
@@ -64,6 +67,14 @@ class StudioStore(private val app: Application, private val scope: CoroutineScop
             busy.value = "Repó betöltése…"
             try {
                 val meta = runCatching { JSONObject(stateFile.readText()) }.getOrNull()
+                // a stúdió egy újabb játékverzióval épült: a beépített alap cserélődik (a korábbi módosítások a régi kódhoz tartoztak)
+                if (EmbeddedGame.available && meta?.optBoolean("embedded") == true && repoFile.length() != EmbeddedGame.zipSize) {
+                    busy.value = null
+                    runCatching { guardFile.delete() }
+                    notice.value = "A stúdió a játék újabb verziójával frissült: a beépített játék újra betöltve (a korábbi módosítások a régi kódhoz tartoztak; ha kellenek, a mentett patch-ük alkalmazható)."
+                    openEmbedded()
+                    return@launch
+                }
                 val name = meta?.optString("name").orEmpty().ifEmpty { "repo" }
                 val data = repoFile.inputStream().buffered().use { parseRepoZip(it, name, repoFile.length()) }
                 val m = buildModel(data.texts)
@@ -76,6 +87,7 @@ class StudioStore(private val app: Application, private val scope: CoroutineScop
                 shape.value = if (same) (meta?.optInt("shape") ?: 0).coerceIn(0, 15) else 0
                 catalog.value = buildGameCatalog(m)
                 repo.value = data; model.value = m; edits.value = saved
+                embedded.value = meta?.optBoolean("embedded") == true
             } catch (e: Throwable) {
                 error.value = "A mentett repó nem tölthető be: ${e.message}"
             } finally { busy.value = null }
@@ -93,6 +105,19 @@ class StudioStore(private val app: Application, private val scope: CoroutineScop
 
     /** Új repó megnyitása a rendszer fájlválasztójából kapott címről. */
     fun openRepo(uri: Uri) {
+        openFrom(embedded = false, name = { displayName(uri) ?: "repo.zip" }) { app.contentResolver.openInputStream(uri) }
+    }
+
+    /**
+     * A beépített játék repójának betöltése (a stúdió buildjébe a gamegen tette, assets/game/repo.zip). Csak ezzel az alappal
+     * működik a játék-nézet élő hangolása: a csúszkák literál-azonosítói ennek a pillanatképnek a számaihoz tartoznak.
+     */
+    fun openEmbedded() {
+        if (!EmbeddedGame.available) return
+        openFrom(embedded = true, name = { EmbeddedGame.repo.substringAfter('/') + ".zip" }) { app.assets.open("game/repo.zip") }
+    }
+
+    private fun openFrom(embedded: Boolean, name: () -> String, open: () -> java.io.InputStream?) {
         scope.launch(Dispatchers.Default) {
             busy.value = "Repó beolvasása…"; error.value = null
             // Az új ZIP előbb egy ideiglenes fájlba kerül: a mentett repó (és a vele épült modell) csak sikeres beolvasás után cserélődik.
@@ -100,10 +125,10 @@ class StudioStore(private val app: Application, private val scope: CoroutineScop
             // következő indításkor a szerkesztések is elvesznének.
             val incoming = File(app.filesDir, "repo.incoming.zip")
             try {
-                val name = displayName(uri) ?: "repo.zip"
-                val input = app.contentResolver.openInputStream(uri) ?: throw java.io.IOException("a fájl nem olvasható")
+                val repoName = name()
+                val input = open() ?: throw java.io.IOException("a fájl nem olvasható")
                 input.use { inp -> incoming.outputStream().use { inp.copyTo(it) } }
-                val data = incoming.inputStream().buffered().use { parseRepoZip(it, name.removeSuffix(".zip"), incoming.length()) }
+                val data = incoming.inputStream().buffered().use { parseRepoZip(it, repoName.removeSuffix(".zip"), incoming.length()) }
                 busy.value = "Számok keresése…"
                 val m = buildModel(data.texts)
                 busy.value = "Elemek rendezése…"
@@ -115,9 +140,9 @@ class StudioStore(private val app: Application, private val scope: CoroutineScop
                 }
                 species.value = m.tree.species; activeSpecies.value = 0; shape.value = 0; lodResults.value = emptyList()
                 catalog.value = cat
-                repo.value = data; model.value = m; edits.value = emptyMap()
+                repo.value = data; model.value = m; edits.value = emptyMap(); this@StudioStore.embedded.value = embedded
                 save()
-                notice.value = "${m.lits.size} szám a ${m.files.size} Kotlin fájlban."
+                notice.value = (if (embedded) "Beépített játék (${EmbeddedGame.version}): " else "") + "${m.lits.size} szám a ${m.files.size} Kotlin fájlban."
             } catch (e: Throwable) {
                 error.value = "A repó nem nyitható meg: ${e.message}" + if (repo.value != null) " (a korábbi repó maradt betöltve)" else ""
             } finally { incoming.delete(); busy.value = null }
@@ -212,6 +237,24 @@ class StudioStore(private val app: Application, private val scope: CoroutineScop
         }
     }
 
+    /** Az összes módosítás git-patch-ként (vagy a visszaállító patch) a rendszer fájlmentőjével kapott címre. */
+    fun exportPatch(uri: Uri, revert: Boolean = false) {
+        val r = repo.value ?: return
+        val m = model.value ?: return
+        val e = allEdits()
+        scope.launch(Dispatchers.Default) {
+            busy.value = "Patch írása…"
+            try {
+                val text = if (revert) revertPatch({ repoFile.inputStream().buffered() }, r, m, e) else repoPatch({ repoFile.inputStream().buffered() }, r, m, e)
+                if (text.isEmpty()) { notice.value = "Nincs módosítás: üres a patch."; return@launch }
+                app.contentResolver.openOutputStream(uri)!!.use { it.write(text.toByteArray(Charsets.UTF_8)) }
+                notice.value = (if (revert) "Visszaállító patch" else "Patch") + " elmentve (${Regex("(?m)^diff --git").findAll(text).count()} fájl). A repó mappájában: git apply <fájl>."
+            } catch (t: Throwable) {
+                error.value = "A patch mentése nem sikerült: ${t.message}"
+            } finally { busy.value = null }
+        }
+    }
+
     /** A betöltés utáni első másodpercek túlélve: a repó visszatöltése biztonságos. */
     fun markStable() { runCatching { guardFile.delete() } }
 
@@ -224,6 +267,7 @@ class StudioStore(private val app: Application, private val scope: CoroutineScop
         val sp = species.value
         val active = activeSpecies.value
         val sh = shape.value
+        val emb = embedded.value
         saveJob = scope.launch(Dispatchers.IO) {
             delay(300)
             val obj = JSONObject()
@@ -235,7 +279,7 @@ class StudioStore(private val app: Application, private val scope: CoroutineScop
                 arr.put(o)
             }
             runCatching {
-                stateFile.writeText(JSONObject().put("name", r.name).put("size", r.size).put("edits", obj).put("species", arr).put("active", active).put("shape", sh).toString())
+                stateFile.writeText(JSONObject().put("name", r.name).put("size", r.size).put("edits", obj).put("species", arr).put("active", active).put("shape", sh).put("embedded", emb).toString())
             }
         }
     }

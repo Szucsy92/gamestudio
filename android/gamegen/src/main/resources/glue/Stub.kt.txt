@@ -1,0 +1,17 @@
+// GENERÁLT FÁJL (gamegen) – beépített játék nélküli build (nem volt játék-mappa a fordításkor).
+package hu.gamestudio.app.live
+
+import android.content.Context
+
+object EmbeddedGame {
+    const val available: Boolean = false
+    const val repo: String = ""
+    const val version: String = ""
+    const val sha: String = ""
+    const val zipSize: Long = 0L
+    const val hooked: Boolean = false
+
+    val modes: List<String> = emptyList()
+
+    fun create(ctx: Context, cam: StudioCamera): LiveSession? = null
+}

@@ -106,5 +106,11 @@ fun writePatchedZip(original: () -> InputStream, repo: RepoData, model: Model, e
         zout.putNextEntry(ZipEntry("$STUDIO_DIR/CHANGES.md"))
         zout.write(changesMarkdown(repo, model, edits).toByteArray(Charsets.UTF_8))
         zout.closeEntry()
+        // a módosítások patch-ként is (a repó mappájában: git apply GameStudio/changes.patch), és a visszaállító patch
+        val patch = repoPatch(original, repo, model, edits)
+        if (patch.isNotEmpty()) {
+            zout.putNextEntry(ZipEntry("$STUDIO_DIR/changes.patch")); zout.write(patch.toByteArray(Charsets.UTF_8)); zout.closeEntry()
+            zout.putNextEntry(ZipEntry("$STUDIO_DIR/revert.patch")); zout.write(revertPatch(original, repo, model, edits).toByteArray(Charsets.UTF_8)); zout.closeEntry()
+        }
     }
 }

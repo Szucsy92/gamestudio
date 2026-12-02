@@ -31,8 +31,15 @@ android {
         }
     }
     buildTypes { release { isMinifyEnabled = false; signingConfig = signingConfigs.getByName("release") } }
+    // A beépített játék (gamegen): a játék átírt forrásai, hangjai, textúrái és a repó pillanatképe. Játék nélkül csonk készül.
+    sourceSets["main"].java.srcDir("build/generated/game/java")
+    sourceSets["main"].assets.srcDir("build/generated/game/assets")
+    sourceSets["main"].res.srcDir("build/generated/game/res")
+    androidResources { noCompress += listOf("ogg", "jpg", "zip") }
     packaging { resources.excludes += setOf("META-INF/versions/**", "META-INF/*.kotlin_module") }
     testOptions { unitTests.isReturnDefaultValues = true }
+    // a beépített játék generált forrása miatt a kiadási lint nem állíthatja meg a buildet (a játék saját buildje lintel)
+    lint { checkReleaseBuilds = false; abortOnError = false }
 }
 
 dependencies {
@@ -44,7 +51,12 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.9.2")
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+    // a beépített játék függőségei (a játék app/build.gradle.kts-e szerint)
+    implementation("androidx.datastore:datastore-preferences:1.1.1")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
 }
+
+// A játék beépítése minden build előtt (GAME_DIR: a játék repójának mappája; alapból ../../game, a CI ide csekkolja ki).
+tasks.matching { it.name == "preBuild" }.configureEach { dependsOn(":gamegen:generate") }

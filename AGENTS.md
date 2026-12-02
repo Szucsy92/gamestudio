@@ -44,6 +44,11 @@ use the editor.
 
 ## Native app
 
+- The 3D view is the game itself: `android/gamegen` (runs before every build) copies the game repo's sources into `app/build/generated/game`
+  with every tunable literal replaced by a live `GT.x(index/*literalId*/, original)` call (literal ids from the same `buildModel` the app
+  uses on the embedded `assets/game/repo.zip`). Game-API-specific glue lives only in `gamegen/src/main/resources/glue/` (generated
+  `hu.gamestudio.app.live.EmbeddedGame` / `StudioHook`); the hand-written `live/` and `ui/LiveGameView.kt` use only that interface.
+
 - The target is the native Android app in `android/` (Kotlin + Compose): no WebView, no Capacitor. `src/` (TypeScript) is the source the engine is ported from, one tested slice at a time (order in `android/README.md`); do not add new product features to the web UI that the native app will not get.
 - One `MainActivity`, edge-to-edge with transparent status and navigation bars (`enableEdgeToEdge`, no scrim); the 3D view fills the screen, all controls live in the bottom workbench and keep clear of the system bars with insets.
 - APKs are built only by `.github/workflows/app-build.yml` and always signed with the one permanent key (secrets `ANDROID_KEYSTORE_*`); a debug- or temporary-key APK must never be released, because the in-app (OTA) update would not install over it. The release tag ends with the `versionCode` (`build-<stamp>-<code>`): `domain/Update.kt` reads the version from it.

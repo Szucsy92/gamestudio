@@ -39,3 +39,6 @@ android/app/build/
 android/local.properties
 *.keystore
 *.jks
+
+# a CI ide csekkolja ki a játék repóját (gamegen)
+/game/

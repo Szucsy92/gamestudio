@@ -1,0 +1,126 @@
+// GENERÁLT FÁJL (gamegen) – ne szerkeszd: a játékhoz illesztő kód a beépített játékhoz.
+package hu.gamestudio.app.live
+
+import android.content.Context
+import android.view.View
+import com.woodlandweave.run.GameEngine
+import com.woodlandweave.run.audio.ForestAudio
+import com.woodlandweave.run.audio.Haptics
+import com.woodlandweave.run.data.Settings
+import com.woodlandweave.run.data.SettingsRepo
+import com.woodlandweave.run.diag.RunLog
+import com.woodlandweave.run.gl.GameView
+import com.woodlandweave.run.sim.ForestMood
+import com.woodlandweave.run.sim.GameMode
+import com.woodlandweave.run.sim.Phase
+import com.woodlandweave.run.sim.groundHeight
+import com.woodlandweave.run.sim.holesAround
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.sin
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+
+object EmbeddedGame {
+    const val available: Boolean = true
+    const val repo: String = "@@REPO@@"
+    const val version: String = "@@VERSION@@"
+    const val sha: String = "@@SHA@@"
+    const val zipSize: Long = @@ZIPSIZE@@L
+    /** A GameEngine.frame() kampója beépült-e (különben a stúdió kamerája nem vezérelhető, a játék menü-kamerája látszik). */
+    const val hooked: Boolean = @@HOOKED@@
+
+    val modes: List<String> = GameMode.entries.map { it.name }
+
+    fun create(ctx: Context, cam: StudioCamera): LiveSession? = Session(ctx, cam)
+}
+
+/** A játék GameEngine.frame()-je hívja minden képkockában, a kamera számolása után. */
+object StudioHook {
+    @Volatile var camera: StudioCamera? = null
+
+    @JvmStatic fun afterFrame(e: GameEngine) {
+        GT.tick()
+        val cam = camera ?: return
+        if (!cam.free || e.sim.phase != Phase.MENU) return
+        val c = e.camera
+        val yaw = cam.yaw; val pitch = cam.pitch; val d = cam.dist
+        c.tx = cam.tx; c.ty = cam.ty; c.tz = cam.tz
+        c.ex = cam.tx + d * cos(pitch) * sin(yaw)
+        c.ey = cam.ty + d * sin(pitch)
+        c.ez = cam.tz + d * cos(pitch) * cos(yaw)
+        c.rotX = 0.0; c.rotY = 0.0; c.rotZ = 0.0
+    }
+}
+
+private class Session(ctx: Context, private val cam: StudioCamera) : LiveSession {
+    private val app = ctx.applicationContext
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val audio = ForestAudio(app)   // nincs elindítva: a stúdió néma
+    private val engine = GameEngine(scope, SettingsRepo(app), audio, Haptics(app), RunLog())
+    private val glView = GameView(ctx, engine)
+    private var settings = Settings(sound = false, haptics = false, touch = true, mode = GameMode.FREEROAM, mood = ForestMood.MANUAL, timeOfDay = 0f)
+
+    init {
+        engine.applySettings(settings)
+        StudioHook.camera = cam
+    }
+
+    override val view: View get() = glView
+    override val mode: String get() = settings.mode.name
+    override val timeOfDay: Float get() = settings.timeOfDay
+    override val running: Boolean get() = engine.sim.phase != Phase.MENU
+
+    override fun setMode(name: String) {
+        val m = GameMode.entries.firstOrNull { it.name == name } ?: return
+        settings = settings.copy(mode = m); engine.applySettings(settings)
+    }
+
+    override fun setTimeOfDay(v: Float) {
+        settings = settings.copy(timeOfDay = v.coerceIn(0f, 1f), mood = ForestMood.MANUAL); engine.applySettings(settings)
+    }
+
+    override fun targets(): List<GameTarget> {
+        val e = engine; val s = e.sim
+        val out = ArrayList<GameTarget>()
+        out += GameTarget("runner", "Erdő", s.x, groundHeight(s.x, s.z) + 1.6, s.z, 16.0)
+        s.trees.minByOrNull { hypot(it.x - s.x, it.z - s.z) + if (hypot(it.x - s.x, it.z - s.z) < 4) 100.0 else 0.0 }?.let {
+            out += GameTarget("tree", "Fa", it.x, groundHeight(it.x, it.z) + 9.0, it.z, 26.0)
+        }
+        e.gates.minByOrNull { hypot(it.x - s.x, it.z - s.z) }?.let { out += GameTarget("gate", "Kapu", it.x, groundHeight(it.x, it.z) + 2.5, it.z, 14.0) }
+        e.dayGates.minByOrNull { hypot(it.x - s.x, it.z - s.z) }?.let { out += GameTarget("daygate", "Napkapu", it.x, groundHeight(it.x, it.z) + 1.0, it.z, 14.0) }
+        for (t in e.secrets.map { it.type }.distinct()) {
+            e.secrets.filter { it.type == t }.minByOrNull { hypot(it.x - s.x, it.z - s.z) }?.let {
+                out += GameTarget("secret:${t.name}", "Ereklye (${t.name.lowercase()})", it.x, groundHeight(it.x, it.z) + 1.5, it.z, 10.0)
+            }
+        }
+        holesAround(s.x, s.z, s.universe).minByOrNull { hypot(it.x - s.x, it.z - s.z) }?.let {
+            out += GameTarget("hole", "Fekete lyuk", it.x, groundHeight(it.x, it.z) + 3.0, it.z, 22.0)
+        }
+        return out
+    }
+
+    override fun focus(t: GameTarget) {
+        cam.tx = t.x; cam.ty = t.y; cam.tz = t.z; cam.dist = t.radius
+        if (t.id == "runner") return
+        // a futó a cél mellé kerül (a világ körülötte épül fel), a cél a kamera előtt marad
+        engine.post {
+            val s = engine.sim
+            if (s.phase == Phase.MENU && hypot(s.x - t.x, s.z - t.z) > 8.0) {
+                s.x = t.x; s.z = t.z + 9.0; s.cell = ""
+            }
+        }
+    }
+
+    override fun startRun() { cam.free = false; engine.start() }
+    override fun stopRun() { engine.exitToMenu(); cam.free = true }
+    override fun touch(v: Double) { engine.touch = v.coerceIn(-1.0, 1.0) }
+
+    override fun release() {
+        if (StudioHook.camera === cam) StudioHook.camera = null
+        runCatching { audio.release() }
+        scope.cancel()
+    }
+}

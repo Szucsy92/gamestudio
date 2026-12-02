@@ -4,6 +4,18 @@ name: GameStudio – natív APK építése
 # Az APK-t a Releases oldalon találod; az app ebből a kiadásból frissíti magát (OTA, felugró ablakkal).
 on:
   workflow_dispatch:
+    inputs:
+      game_ref:
+        description: "A beépített játék változata (ág, címke vagy commit a Szucsy92/woodland-weave-run repóban)"
+        default: main
+        required: false
+  # A játék repója egy új build után ezzel indíthatja (repository_dispatch, event_type: game-updated): a stúdió az új játékkal épül újra.
+  repository_dispatch:
+    types: [game-updated]
+
+env:
+  GAME_REPO: Szucsy92/woodland-weave-run
+  GAME_REF: ${{ github.event.inputs.game_ref || github.event.client_payload.ref || 'main' }}
 
 # Alapból csak olvasás; írási jog csak a kiadást készítő lépésnek van.
 permissions:
@@ -34,12 +46,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # a beépített játék (a stúdió 3D nézete maga a játék): a gamegen ebből a mappából építi be
+      - uses: actions/checkout@v4
+        with: { repository: "${{ env.GAME_REPO }}", ref: "${{ env.GAME_REF }}", path: game }
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 17 }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: "8.9" }
       - working-directory: android
-        run: gradle --no-daemon :app:testDebugUnitTest
+        run: |
+          export GAME_DIR="$GITHUB_WORKSPACE/game" GAME_SHA="$(git -C "$GITHUB_WORKSPACE/game" rev-parse HEAD)"
+          bash tools/build-with-game.sh :app:compileDebugUnitTestKotlin :app:testDebugUnitTest
 
   android:
     needs: [stamp, tests]
@@ -51,6 +68,8 @@ jobs:
       KS_ALIAS: ${{ vars.ANDROID_KEY_ALIAS || 'gamestudio' }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: { repository: "${{ env.GAME_REPO }}", ref: "${{ env.GAME_REF }}", path: game }
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 17 }
       - uses: gradle/actions/setup-gradle@v4
@@ -72,7 +91,8 @@ jobs:
           printf '%s' "$KS_BASE64" | base64 -d > "$KS_FILE"
           export KS_FILE KS_PASSWORD
           echo "KS_FILE=$KS_FILE" >> "$GITHUB_ENV"
-          gradle --no-daemon :app:assembleRelease
+          export GAME_DIR="$GITHUB_WORKSPACE/game" GAME_SHA="$(git -C "$GITHUB_WORKSPACE/game" rev-parse HEAD)"
+          bash tools/build-with-game.sh :app:compileReleaseKotlin :app:assembleRelease
           cp app/build/outputs/apk/release/app-release.apk "../out/game-studio-${BUILD_STAMP}.apk"
 
       # Az APK-t az állandó kulccsal kell aláírni, különben az appon belüli (OTA) frissítés nem települ fel.

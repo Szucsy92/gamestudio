@@ -69,6 +69,12 @@ import hu.gamestudio.app.studio.findShaderSet
 import hu.gamestudio.app.studio.ShaderSet
 import hu.gamestudio.app.studio.buildScene
 import hu.gamestudio.app.studio.treeChangedCount
+import hu.gamestudio.app.live.EmbeddedGame
+import hu.gamestudio.app.live.GT
+import hu.gamestudio.app.live.GameTarget
+import hu.gamestudio.app.live.LiveIndex
+import hu.gamestudio.app.live.LiveSession
+import hu.gamestudio.app.live.StudioCamera
 
 /**
  * Egyetlen, teljes képernyős felület: a 3D nézet helye kitölti a képernyőt (a rendszersávok alatt is), minden vezérlő az
@@ -88,6 +94,20 @@ fun StudioScreen(graph: AppGraph) {
     val error by store.error.collectAsState()
     val notice by store.notice.collectAsState()
     val showCrown by store.showCrown.collectAsState()
+    val embeddedOn by store.embedded.collectAsState()
+    // A beépített játék élő nézete: a játék saját renderelője a stúdió számaival (csak a beépített játék repójával).
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val liveIndex = remember { LiveIndex.load(ctx) }
+    val cam = remember { StudioCamera() }
+    var session by remember { mutableStateOf<LiveSession?>(null) }
+    var rebuildKey by remember { mutableStateOf(0) }
+    var useLive by remember { mutableStateOf(true) }
+    var targets by remember { mutableStateOf<List<GameTarget>>(emptyList()) }
+    var targetId by remember { mutableStateOf("runner") }
+    var running by remember { mutableStateOf(false) }
+    var timeOfDay by remember { mutableStateOf(0f) }
+    var gameMode by remember { mutableStateOf("FREEROAM") }
+    val liveOn = EmbeddedGame.available && embeddedOn && useLive
     var open by remember { mutableStateOf<String?>(null) }
     var benchH by remember { mutableStateOf(0) }
     // A 3D nézet jelenete a megnyitott elemhez igazodik; elem nélkül marad az utolsó.
@@ -96,7 +116,38 @@ fun StudioScreen(graph: AppGraph) {
     LaunchedEffect(open, catalog) {
         val id = open?.takeIf { it.startsWith("el:") }?.removePrefix("el:")
         val el = catalog?.firstOrNull { it.id == id }
-        if (el != null) sceneKind = el.scene
+        if (el != null) {
+            sceneKind = el.scene
+            // a játék-nézetben a kamera a megnyitott elemre áll (ha a világban van ilyen)
+            val want = when (el.scene) { "tree" -> "tree"; "relic" -> "secret"; "gate" -> "gate"; "daygate" -> "daygate"; "hole" -> "hole"; else -> null }
+            val t = want?.let { w -> targets.firstOrNull { it.id == w || it.id.startsWith("$w:") } }
+            val s = session
+            if (t != null && s != null && !s.running) { targetId = t.id; s.focus(t) }
+        }
+    }
+    // A szerkesztések a játék élő számaiba; ami csak induláskor olvasódik (háló, shader, világ), annál újraépül a játék-nézet.
+    LaunchedEffect(edits, species, embeddedOn, liveOn) {
+        if (!liveOn) { GT.clear(); return@LaunchedEffect }
+        if (GT.apply(store.allEdits(), liveIndex)) { delay(700); rebuildKey++ }
+    }
+    // a játék-nézet céljai (kapuk, ereklyék, fekete lyukak a futó körül) és a futás állapota
+    LaunchedEffect(session) {
+        val s = session ?: return@LaunchedEffect
+        // az újraépített játék-nézet ugyanazzal a móddal és napszakkal induljon
+        if (s.mode != gameMode) s.setMode(gameMode)
+        if (s.timeOfDay != timeOfDay) s.setTimeOfDay(timeOfDay)
+        delay(600)
+        var first = true
+        while (true) {
+            targets = runCatching { s.targets() }.getOrDefault(emptyList())
+            running = s.running
+            if (first) {
+                // újraépítés után ugyanarra a célra (a kamera helyzete megmarad)
+                targets.firstOrNull { it.id == targetId }?.let { t -> if (targetId == "runner" && cam.tx == 0.0 && cam.tz == 0.0) s.focus(t) }
+                first = false
+            }
+            delay(1200)
+        }
     }
     // Shader-előnézet: a repó shaderei a szerkesztésekkel; a Shader fülön a kiválasztott fut a 3D nézet helyén.
     val shaderSet: ShaderSet = remember(model, edits) { try { model?.let { findShaderSet(it, edits) } ?: ShaderSet(emptyList(), null) } catch (t: Throwable) { CrashLog.record("shader-keresés", t); ShaderSet(emptyList(), null) } }
@@ -133,7 +184,9 @@ fun StudioScreen(graph: AppGraph) {
         val tree = model?.tree
         val spec = remember(sceneKind, model, edits) { try { buildScene(sceneKind, SceneValues(model, edits)) } catch (t: Throwable) { CrashLog.record("jelenet", t); buildScene("tree", SceneValues(null, emptyMap())) } }
         val shaderProg = if (showShader) shaders.firstOrNull { it.id == shaderId } else null
-        if (model != null && shaderProg != null) {
+        if (model != null && shaderProg == null && liveOn) {
+            LiveGameView(rebuildKey, cam, onSession = { session = it }, onTap = { open = null }, modifier = Modifier.fillMaxSize())
+        } else if (model != null && shaderProg != null) {
             ShaderView(shaderProg, shaderOv.toMap(), onStatus = { shaderStatus = it }, onTap = { open = null }, modifier = Modifier.fillMaxSize(), bottomInsetPx = benchH, resetKey = resetKey)
         } else if (model != null) {
             SceneView(spec, if (tree != null && tree.found) species[active] else null, active, shape, tree?.soilBottom ?: false, benchH, resetKey, Modifier.fillMaxSize(), onTap = { open = null }, shaders = shaders, realShaders = realShaders, powerup = shaders.firstOrNull { it.id == powerupShader }, groundProgram = shaderSet.ground, crownModel = if (showCrown) model else null, crownEdits = edits, onCrown = { store.crownStats.value = it })
@@ -141,9 +194,27 @@ fun StudioScreen(graph: AppGraph) {
             Viewport(Modifier.fillMaxSize(), onTap = { open = null })
         }
         if (model != null) {
-            Row(Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (shaderProg == null) DockChip(if (realShaders) "Valódi shader ✓" else "Egyszerű nézet", selected = realShaders, onClick = { realShaders = !realShaders })
-                DockChip("Nézet ⟲", selected = false, onClick = { resetKey++ })
+            Column(Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(12.dp), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (EmbeddedGame.available && embeddedOn && shaderProg == null) DockChip(if (useLive) "Játék ✓" else "Előnézet", selected = useLive, onClick = { useLive = !useLive })
+                    if (shaderProg == null && !liveOn) DockChip(if (realShaders) "Valódi shader ✓" else "Egyszerű nézet", selected = realShaders, onClick = { realShaders = !realShaders })
+                    DockChip("Nézet ⟲", selected = false, onClick = {
+                        resetKey++
+                        val s = session
+                        if (liveOn && s != null && !s.running) targets.firstOrNull { it.id == targetId }?.let { t -> cam.yaw = 0.6; cam.pitch = 0.18; s.focus(t) }
+                    })
+                }
+                val s = session
+                if (liveOn && shaderProg == null && s != null) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        DockChip(if (running) "■ Menü" else "▶ Futás", selected = running, onClick = { if (s.running) s.stopRun() else s.startRun(); running = !running })
+                        val tods = listOf(0f to "Éj", .25f to "Hajnal", .5f to "Nappal", .75f to "Alkony")
+                        val tod = tods.minByOrNull { kotlin.math.abs(it.first - timeOfDay) } ?: tods[0]
+                        DockChip(tod.second, selected = false, onClick = { timeOfDay = tods[(tods.indexOf(tod) + 1) % tods.size].first; s.setTimeOfDay(timeOfDay) })
+                        val modes = EmbeddedGame.modes
+                        if (modes.isNotEmpty()) DockChip(MODE_LABELS[gameMode] ?: gameMode, selected = false, onClick = { gameMode = modes[(modes.indexOf(gameMode) + 1) % modes.size]; s.setMode(gameMode) })
+                    }
+                }
             }
         }
         Column(Modifier.align(Alignment.TopStart).statusBarsPadding().padding(16.dp)) {
@@ -153,6 +224,12 @@ fun StudioScreen(graph: AppGraph) {
                 color = Palette.muted, fontSize = 12.sp,
             )
             busy?.let { Text(it, color = Palette.accent, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp)) }
+            val s = session
+            if (liveOn && s != null && !running && targets.isNotEmpty()) {
+                Row(Modifier.padding(top = 8.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for (t in targets) DockChip(t.label, selected = t.id == targetId, onClick = { targetId = t.id; s.focus(t) })
+                }
+            }
             crash?.let { Text("Hiba: $it", color = Palette.danger, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp).clickable { CrashLog.live.value = null }) }
             prevCrash?.let { Text("Előző összeomlás:\n${it.take(700)}", color = Palette.danger, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp).clickable { CrashLog.clear(); prevCrash = null }) }
             error?.let { Text(it, color = Palette.danger, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp).clickable { store.clearMessages() }) }
@@ -165,6 +242,9 @@ fun StudioScreen(graph: AppGraph) {
         }
     }
 }
+
+/** A játék módjai magyarul (a GameMode nevei). */
+private val MODE_LABELS = mapOf("CLASSIC" to "Klasszikus", "SURVIVE" to "Túlélés", "FREEROAM" to "Szabad", "FOLLOW" to "Követés")
 
 /** A megjeleníthető elemek az Elemek fülön, a többi szám a Kód fülön. */
 private val DISPLAY_IDS = listOf("trees", "atmos", "orbs", "follow", "relics", "gates", "daygates", "holes", "festive")
@@ -297,8 +377,19 @@ private fun RepoPanel(graph: AppGraph) {
     val busy by store.busy.collectAsState()
     val openLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) store.openRepo(uri) }
     val saveLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri -> if (uri != null) store.export(uri) }
+    val patchLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/x-diff")) { uri -> if (uri != null) store.exportPatch(uri) }
+    val revertLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/x-diff")) { uri -> if (uri != null) store.exportPatch(uri, revert = true) }
+    val embeddedOn by store.embedded.collectAsState()
     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp)) {
         Text("Repó", color = Palette.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+        if (EmbeddedGame.available) {
+            Text(
+                "Beépített játék: ${EmbeddedGame.repo}" + (if (EmbeddedGame.version.isNotEmpty()) " ${EmbeddedGame.version}" else "") +
+                    (if (EmbeddedGame.sha.isNotEmpty()) " (${EmbeddedGame.sha.take(7)})" else "") +
+                    if (embeddedOn) " · betöltve, a 3D nézet maga a játék" else " · nincs betöltve (most egy másik repó van nyitva, a 3D nézet csak előnézet)",
+                color = Palette.muted, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp),
+            )
+        }
         val r = repo
         if (r == null) {
             Text("Nyisd meg a játék repóját ZIP-ként (pl. a GitHubról letöltött woodland-weave-run-main.zip). A stúdió megkeresi a Kotlin kódban a hangolható számokat.", color = Palette.muted, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
@@ -308,6 +399,13 @@ private fun RepoPanel(graph: AppGraph) {
         Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             ActionButton(if (r == null) "Repó megnyitása (ZIP)" else "Másik repó megnyitása", enabled = busy == null, outline = r != null, onClick = { openLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) })
             if (r != null) ActionButton("Módosított ZIP mentése", enabled = busy == null, onClick = { saveLauncher.launch("${r.name}-studio.zip") })
+        }
+        if (r != null) Row(Modifier.padding(top = 8.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ActionButton("Patch mentése", enabled = busy == null, onClick = { patchLauncher.launch("${r.name}-studio.patch") })
+            ActionButton("Visszaállító patch", outline = true, enabled = busy == null, onClick = { revertLauncher.launch("${r.name}-revert.patch") })
+        }
+        if (EmbeddedGame.available && !embeddedOn) Row(Modifier.padding(top = 8.dp)) {
+            ActionButton("Beépített játék betöltése", outline = true, enabled = busy == null, onClick = { store.openEmbedded() })
         }
     }
 }

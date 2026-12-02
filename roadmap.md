@@ -35,6 +35,16 @@
 - [x] Új fa-beállítások: legkevesebb oldal (TREE_MIN_SIDES), törzstő sorai (TREE_FLARE_ROWS); régi Meshes.kt betöltéskor automatikusan megkapja
 - [ ] Ellenőrzés a játékban: kép és képkockaidő a felezett fákkal (Medium/High minőség)
 
+## Beépített játék (a 3D nézet maga a játék)
+- [x] gamegen: a játék forrásának beépítése, minden szám élő (GT), GLSL is; objektumértékek getterként; kamera-kampó
+- [x] Játék-nézet: a játék saját renderelője, szabad kamera, célok (fa, kapu, napkapu, ereklye, fekete lyuk), futás, napszak, mód
+- [x] Élő hangolás: azonnal, vagy automatikus újraépítés (háló/shader/világ)
+- [x] Patch (git diff) és visszaállító patch az appban, a ZIP-ben is
+- [x] CI: játék kicsekkolása, fordítási hibák alapján automatikus kizárás (exclude.txt)
+- [ ] Első CI-futás ellenőrzése a beépített játékkal
+- [ ] Törlés a játék-nézetben (elem, alkatrész, érték): a törlőmotor (src/studio/code/*, removals.ts) portja, előnézet újraépítéssel
+- [ ] Power-up gömbök és egyéb csak futás közben látható elemek menüben is (a futás már mutatja őket)
+
 ## Natív app (Android, Kotlin + Compose)
 - [x] Natív projekt (`android/`), nincs WebView/Capacitor
 - [x] APK építése GitHub Actionnel (teszt → aláírt APK → kiadás), aláírókulcs-készítő munkafolyamat

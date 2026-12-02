@@ -1,0 +1,43 @@
+package hu.gamestudio.app.live
+
+/** A stúdió kamerája a játék-nézetben: a cél körül kering (`yaw`, `pitch` radiánban, `dist` méterben). */
+class StudioCamera {
+    @Volatile var yaw = 0.6
+    @Volatile var pitch = 0.18
+    @Volatile var dist = 16.0
+    @Volatile var tx = 0.0
+    @Volatile var ty = 1.6
+    @Volatile var tz = 0.0
+    /** Hamis futás közben: ilyenkor a játék saját kamerája látszik. */
+    @Volatile var free = true
+}
+
+/** Egy játékelem, amelyre a kamera ráállhat. */
+class GameTarget(val id: String, val label: String, val x: Double, val y: Double, val z: Double, val radius: Double)
+
+/** A beépített játék egy futó példánya a stúdió nézetében (a generált EmbeddedGame hozza létre). */
+interface LiveSession {
+    val view: android.view.View
+    val mode: String
+    val timeOfDay: Float
+    val running: Boolean
+    fun setMode(name: String)
+    fun setTimeOfDay(v: Float)
+    fun targets(): List<GameTarget>
+    fun focus(t: GameTarget)
+    fun startRun()
+    fun stopRun()
+    fun touch(v: Double)
+    fun release()
+}
+
+/** A beépített játék literál-azonosító → élő sorszám táblája (assets/game/literals.tsv). */
+object LiveIndex {
+    @Volatile private var cache: Map<String, Int>? = null
+
+    fun load(ctx: android.content.Context): Map<String, Int> = cache ?: runCatching {
+        ctx.assets.open("game/literals.tsv").bufferedReader().useLines { lines ->
+            lines.mapNotNull { line -> val t = line.split('\t'); if (t.size >= 2) t[1] to t[0].toInt() else null }.toMap()
+        }
+    }.getOrDefault(emptyMap()).also { cache = it }
+}

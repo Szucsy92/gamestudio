@@ -1,0 +1,2 @@
+# A beépített játék azon számai, amelyek a forrásban maradnak (nem élők). Literál-azonosító soronként.
+# A CI (tools/build-with-game.sh) a fordítási hibák alapján bővíti; ide írva tartósan kizárható egy szám.
