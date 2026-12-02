@@ -56,6 +56,8 @@ fun main(args: Array<String>) {
     val lines = StringBuilder()
     var hooked = false
     var skipped = 0
+    val layerDefs = readLayers()
+    val foundLayers = LinkedHashMap<String, LayerDef>()
     for (path in sources) {
         val src = data.texts.getValue(path)
         val fi = model.files[path]
@@ -72,6 +74,12 @@ fun main(args: Array<String>) {
         if (path.endsWith("/GameEngine.kt")) {
             val hook = hookFrame(text)
             if (hook != null) { text = hook; hooked = true } else println("gamegen: FIGYELEM – a GameEngine.frame() kampó helye nem található, a stúdió kamerája nem vezérelhető")
+        }
+        // a rétegek kapcsolói (az elemek külön megnézéséhez)
+        for (d in layerDefs.filter { path.endsWith(it.file) }) {
+            val next = applyLayer(text, d)
+            if (next == null) println("gamegen: FIGYELEM – a(z) '${d.id}' réteg helye nem található ($path: ${d.pattern})")
+            else { text = next; foundLayers.putIfAbsent(d.id, d) }
         }
         text = text.replace("import com.woodlandweave.run.R\n", "import hu.gamestudio.app.R\n")
         if (Regex("\\bR\\.(raw|string|drawable|mipmap)\\.").containsMatchIn(text) && !text.contains("import hu.gamestudio.app.R\n")) {
@@ -92,11 +100,60 @@ fun main(args: Array<String>) {
     val version = File(gameDir, "VERSION").takeIf { it.exists() }?.readText()?.trim().orEmpty()
     val sha = System.getenv("GAME_SHA").orEmpty()
     File(out, "assets/game/info.properties").writeText("repo=$repoSlug\nname=$repoName\nversion=$version\nsha=$sha\nliterals=$index\nhooked=$hooked\nzipSize=${zipFile.length()}\n")
-    writeLive(javaOut, index, GameInfo(repoSlug, version, sha, hooked, zipFile.length()))
-    println("gamegen: ${sources.size} fájl, $index élő szám, $skipped kihagyva (kizárva: ${exclude.size}), kampó: $hooked")
+    writeLive(javaOut, index, GameInfo(repoSlug, version, sha, hooked, zipFile.length(), foundLayers.values.toList()))
+    println("gamegen: ${sources.size} fájl, $index élő szám, $skipped kihagyva (kizárva: ${exclude.size}), kampó: $hooked, rétegek: ${foundLayers.size}/${layerDefs.map { it.id }.distinct().size}")
 }
 
-class GameInfo(val repo: String, val version: String, val sha: String, val hooked: Boolean, val zipSize: Long)
+class GameInfo(val repo: String, val version: String, val sha: String, val hooked: Boolean, val zipSize: Long, val layers: List<LayerDef> = emptyList())
+
+/** A játék-nézet egy rétege (glue/layers.txt): hol kerül a kódba a kapcsolója. */
+class LayerDef(val id: String, val label: String, val elements: List<String>, val file: String, val kind: String, val pattern: String)
+
+private fun readLayers(): List<LayerDef> =
+    (object {}.javaClass.getResource("/glue/layers.txt")?.readText() ?: "").lines()
+        .filter { it.isNotBlank() && !it.startsWith("#") }
+        .mapNotNull { line ->
+            val t = line.split('|')
+            if (t.size < 6) null else LayerDef(t[0].trim(), t[1].trim(), t[2].split(',').map { it.trim() }.filter { it.isNotEmpty() }, t[3].trim(), t[4].trim(), t.subList(5, t.size).joinToString("|"))
+        }
+
+private const val SHOW = "hu.gamestudio.app.live.StudioHook.show"
+
+/** Egy réteg kapcsolójának beillesztése; null, ha a minta nem található. */
+private fun applyLayer(text: String, d: LayerDef): String? = when (d.kind) {
+    "fun" -> {
+        val re = Regex("(?m)^([ \\t]*)(?:(?:private|internal|public|inline)\\s+)*fun\\s+${Regex.escape(d.pattern)}\\s*\\([^)]*\\)\\s*\\{[ \\t]*$")
+        val m = re.find(text)
+        if (m == null) null else text.substring(0, m.range.last + 1) + "\n${m.groupValues[1]}    if (!$SHOW(\"${d.id}\")) return" + text.substring(m.range.last + 1)
+    }
+    "stmt" -> {
+        var hit = false
+        val out = text.split("\n").joinToString("\n") { line ->
+            if (!line.contains(d.pattern) || line.contains("$SHOW(\"${d.id}\")")) line
+            else { hit = true; val ind = line.takeWhile { it == ' ' || it == '\t' }; "$ind if ($SHOW(\"${d.id}\")) ${line.substring(ind.length)}".replaceFirst("$ind if", "${ind}if") }
+        }
+        if (hit) out else null
+    }
+    "sprite" -> {
+        // a fénycsoport neve a GameRenderer spriteBatches tömbjében; a rajzoló ciklus(ok) név szerint kérdeznek rá
+        val name = d.id.substringAfter(':')
+        val names = Regex("spriteBatches\\s*=\\s*arrayOf\\(([^)]*)\\)").find(text)?.groupValues?.get(1)?.split(',')?.map { it.trim() }.orEmpty()
+        val cls = Regex("(?m)^class GameRenderer\\b[^{]*\\{").find(text)
+        when {
+            name !in names -> null
+            text.contains("fun studioSpriteNames(") -> text
+            !text.contains(d.pattern) || cls == null -> null
+            else -> {
+                val cases = names.joinToString("; ") { "$it -> \"sprite:$it\"" }
+                val withFun = text.substring(0, cls.range.last + 1) +
+                    "\n    /** A stúdió réteg-azonosítója egy fénycsoporthoz (gamegen). */\n    private fun studioSpriteNames(b: Any): String = when (b) { $cases; else -> \"sprites\" }\n" +
+                    text.substring(cls.range.last + 1)
+                withFun.replace(d.pattern, "for (b in spriteBatches) if ($SHOW(studioSpriteNames(b))) drawSprites(b)")
+            }
+        }
+    }
+    else -> null
+}
 
 private val ZIP_SKIP = Regex("(^|/)(\\.git|\\.gradle|build|\\.idea|captures)(/|$)|(^|/)local\\.properties$|\\.(keystore|jks)$")
 
@@ -273,5 +330,8 @@ private fun writeLive(javaOut: File, count: Int, game: GameInfo?) {
     val glue = object {}.javaClass.getResource(template)!!.readText()
         .replace("@@REPO@@", game?.repo ?: "").replace("@@VERSION@@", game?.version ?: "").replace("@@SHA@@", game?.sha ?: "")
         .replace("@@HOOKED@@", (game?.hooked ?: false).toString()).replace("@@ZIPSIZE@@", (game?.zipSize ?: 0L).toString())
+        .replace("@@LAYERS@@", (game?.layers ?: emptyList()).joinToString(",\n        ") { l ->
+            "GameLayer(\"${l.id}\", \"${l.label}\", listOf(${l.elements.joinToString(", ") { "\"$it\"" }}))"
+        })
     File(dir, "EmbeddedGame.kt").writeText(glue)
 }

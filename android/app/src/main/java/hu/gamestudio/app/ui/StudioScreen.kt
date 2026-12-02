@@ -109,6 +109,17 @@ fun StudioScreen(graph: AppGraph) {
     var gameMode by remember { mutableStateOf("FREEROAM") }
     val liveOn = EmbeddedGame.available && embeddedOn && useLive
     var open by remember { mutableStateOf<String?>(null) }
+    // A látható rétegek: minden / a megnyitott elem rétegei / kézzel választottak (az elemek külön megnézéséhez)
+    var layerMode by remember { mutableStateOf("all") }
+    var customLayers by remember { mutableStateOf(setOf<String>()) }
+    var layersOpen by remember { mutableStateOf(false) }
+    val openElement = open?.takeIf { it.startsWith("el:") }?.removePrefix("el:")
+    val visibleLayers: Set<String>? = when (layerMode) {
+        "element" -> openElement?.let { id -> EmbeddedGame.layers.filter { id in it.elements }.map { it.id }.toSet().takeIf { it.isNotEmpty() } }
+        "custom" -> customLayers.takeIf { it.isNotEmpty() }
+        else -> null
+    }
+    LaunchedEffect(visibleLayers, session) { session?.setVisible(visibleLayers) }
     var benchH by remember { mutableStateOf(0) }
     // A 3D nézet jelenete a megnyitott elemhez igazodik; elem nélkül marad az utolsó.
     var sceneKind by remember { mutableStateOf("tree") }
@@ -193,47 +204,73 @@ fun StudioScreen(graph: AppGraph) {
         } else {
             Viewport(Modifier.fillMaxSize(), onTap = { open = null })
         }
-        if (model != null) {
-            Column(Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(12.dp), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        // Felső sáv: egyetlen görgethető sor (nézet, kamera, futás, napszak, mód, látható rétegek, célok); alatta csak az üzenetek.
+        Column(Modifier.align(Alignment.TopStart).fillMaxWidth().statusBarsPadding().padding(top = 6.dp)) {
+            val s = session
+            val liveHere = liveOn && shaderProg == null && s != null
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.padding(end = 4.dp)) {
+                    Text("GameStudio", color = Palette.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text(repo?.let { "${model?.lits?.size ?: 0} szám" } ?: graph.updater.installedVersionName(), color = Palette.muted, fontSize = 10.sp)
+                }
+                if (model != null) {
                     if (EmbeddedGame.available && embeddedOn && shaderProg == null) DockChip(if (useLive) "Játék ✓" else "Előnézet", selected = useLive, onClick = { useLive = !useLive })
-                    if (shaderProg == null && !liveOn) DockChip(if (realShaders) "Valódi shader ✓" else "Egyszerű nézet", selected = realShaders, onClick = { realShaders = !realShaders })
-                    DockChip("Nézet ⟲", selected = false, onClick = {
+                    if (shaderProg == null && !liveOn) DockChip(if (realShaders) "Shader ✓" else "Egyszerű", selected = realShaders, onClick = { realShaders = !realShaders })
+                    DockChip("⟲", selected = false, onClick = {
                         resetKey++
-                        val s = session
-                        if (liveOn && s != null && !s.running) targets.firstOrNull { it.id == targetId }?.let { t -> cam.yaw = 0.6; cam.pitch = 0.18; s.focus(t) }
+                        if (liveHere && !s!!.running) targets.firstOrNull { it.id == targetId }?.let { t -> cam.yaw = 0.6; cam.pitch = 0.18; s.focus(t) }
                     })
                 }
-                val s = session
-                if (liveOn && shaderProg == null && s != null) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        DockChip(if (running) "■ Menü" else "▶ Futás", selected = running, onClick = { if (s.running) s.stopRun() else s.startRun(); running = !running })
-                        val tods = listOf(0f to "Éj", .25f to "Hajnal", .5f to "Nappal", .75f to "Alkony")
-                        val tod = tods.minByOrNull { kotlin.math.abs(it.first - timeOfDay) } ?: tods[0]
-                        DockChip(tod.second, selected = false, onClick = { timeOfDay = tods[(tods.indexOf(tod) + 1) % tods.size].first; s.setTimeOfDay(timeOfDay) })
-                        val modes = EmbeddedGame.modes
-                        if (modes.isNotEmpty()) DockChip(MODE_LABELS[gameMode] ?: gameMode, selected = false, onClick = { gameMode = modes[(modes.indexOf(gameMode) + 1) % modes.size]; s.setMode(gameMode) })
+                if (liveHere) {
+                    DockChip(if (running) "■" else "▶", selected = running, onClick = { if (s!!.running) s.stopRun() else s.startRun(); running = !running })
+                    val tods = listOf(0f to "Éj", .25f to "Hajnal", .5f to "Nappal", .75f to "Alkony")
+                    val tod = tods.minByOrNull { kotlin.math.abs(it.first - timeOfDay) } ?: tods[0]
+                    DockChip(tod.second, selected = false, onClick = { timeOfDay = tods[(tods.indexOf(tod) + 1) % tods.size].first; s!!.setTimeOfDay(timeOfDay) })
+                    val modes = EmbeddedGame.modes
+                    if (modes.isNotEmpty()) DockChip(MODE_LABELS[gameMode] ?: gameMode, selected = false, onClick = { gameMode = modes[(modes.indexOf(gameMode) + 1) % modes.size]; s!!.setMode(gameMode) })
+                    if (EmbeddedGame.layers.isNotEmpty()) {
+                        val label = when {
+                            visibleLayers == null -> "Minden"
+                            layerMode == "element" -> "Elem"
+                            visibleLayers.size == 1 -> EmbeddedGame.layers.firstOrNull { it.id in visibleLayers }?.label ?: "1 réteg"
+                            else -> "${visibleLayers.size} réteg"
+                        }
+                        DockChip("◐ $label ${if (layersOpen) "▴" else "▾"}", selected = visibleLayers != null, onClick = { layersOpen = !layersOpen })
+                    }
+                    if (!running) {
+                        Box(Modifier.width(1.dp).height(22.dp).background(Palette.border))
+                        for (t in targets) DockChip(t.label, selected = t.id == targetId, onClick = { targetId = t.id; s!!.focus(t) })
                     }
                 }
             }
-        }
-        Column(Modifier.align(Alignment.TopStart).statusBarsPadding().padding(16.dp)) {
-            Text("GameStudio", color = Palette.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-            Text(
-                repo?.let { "${it.name} · ${model?.lits?.size ?: 0} szám" } ?: "natív változat · ${graph.updater.installedVersionName()}",
-                color = Palette.muted, fontSize = 12.sp,
-            )
-            busy?.let { Text(it, color = Palette.accent, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp)) }
-            val s = session
-            if (liveOn && s != null && !running && targets.isNotEmpty()) {
-                Row(Modifier.padding(top = 8.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    for (t in targets) DockChip(t.label, selected = t.id == targetId, onClick = { targetId = t.id; s.focus(t) })
+            // A rétegek: egy elem (vagy több) külön megnézése; a többi rejtve.
+            if (liveHere && layersOpen) {
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 6.dp).horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    DockChip("Minden", selected = layerMode == "all", onClick = { layerMode = "all"; customLayers = emptySet() })
+                    DockChip("Megnyitott elem", selected = layerMode == "element", onClick = { layerMode = "element" })
+                    for (l in EmbeddedGame.layers.distinctBy { it.id }) {
+                        val on = layerMode == "custom" && l.id in customLayers
+                        DockChip(l.label, selected = on, onClick = {
+                            val next = if (layerMode == "custom") (if (l.id in customLayers) customLayers - l.id else customLayers + l.id) else setOf(l.id)
+                            customLayers = next
+                            layerMode = if (next.isEmpty()) "all" else "custom"
+                        })
+                    }
                 }
             }
-            crash?.let { Text("Hiba: $it", color = Palette.danger, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp).clickable { CrashLog.live.value = null }) }
-            prevCrash?.let { Text("Előző összeomlás:\n${it.take(700)}", color = Palette.danger, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp).clickable { CrashLog.clear(); prevCrash = null }) }
-            error?.let { Text(it, color = Palette.danger, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp).clickable { store.clearMessages() }) }
-            notice?.let { Text(it, color = Palette.text, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp).clickable { store.clearMessages() }) }
+            Column(Modifier.padding(horizontal = 14.dp)) {
+                busy?.let { Text(it, color = Palette.accent, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp)) }
+                crash?.let { Text("Hiba: $it", color = Palette.danger, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp).clickable { CrashLog.live.value = null }) }
+                prevCrash?.let { Text("Előző összeomlás:\n${it.take(700)}", color = Palette.danger, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp).clickable { CrashLog.clear(); prevCrash = null }) }
+                error?.let { Text(it, color = Palette.danger, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp).clickable { store.clearMessages() }) }
+                notice?.let { Text(it, color = Palette.text, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp).clickable { store.clearMessages() }) }
+            }
         }
         Workbench(open, { open = if (open == it) null else it }, { open = it }, { open = null }, graph, catalog, shaderUi, Modifier.align(Alignment.BottomCenter).onSizeChanged { benchH = it.height })
         val release = avail
@@ -298,7 +335,7 @@ private fun Workbench(open: String?, onSelect: (String) -> Unit, onSet: (String)
                 },
             ) {
                 Box(
-                    Modifier.fillMaxWidth().height(28.dp).draggable(
+                    Modifier.fillMaxWidth().height(20.dp).draggable(
                         state = dragState,
                         orientation = Orientation.Vertical,
                         onDragStopped = { velocity ->
@@ -312,10 +349,10 @@ private fun Workbench(open: String?, onSelect: (String) -> Unit, onSet: (String)
                     ),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Box(Modifier.width(40.dp).height(4.dp).clip(RoundedCornerShape(50)).background(Palette.border))
+                    Box(Modifier.width(36.dp).height(4.dp).clip(RoundedCornerShape(50)).background(Palette.border))
                 }
                 if (onDisplay || onCode) {
-                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         if (onDisplay) {
                             display.forEach { el -> DockChip(el.short, selected = elId == el.id, onClick = { onSet("el:${el.id}") }) }
                         } else {
@@ -341,7 +378,7 @@ private fun Workbench(open: String?, onSelect: (String) -> Unit, onSet: (String)
                 }
             }
         }
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             DockChip("Repó", selected = open == "repo", onClick = { onSelect("repo") })
             if (display.isNotEmpty()) DockChip("Elemek", selected = onDisplay, onClick = { onSelect("el:$lastDisplay") })
             if (catalog != null) DockChip("Kód", selected = onCode, onClick = { onSelect(lastCode) })
@@ -359,12 +396,12 @@ private fun Workbench(open: String?, onSelect: (String) -> Unit, onSet: (String)
 internal fun DockChip(text: String, selected: Boolean, onClick: () -> Unit) {
     val shape = RoundedCornerShape(50)
     Box(
-        Modifier.heightIn(min = 44.dp).clip(shape)
-            .then(if (selected) Modifier.background(Palette.accent) else Modifier.border(1.dp, Palette.border, shape))
-            .clickable(onClick = onClick).padding(horizontal = 18.dp),
+        Modifier.heightIn(min = 36.dp).clip(shape)
+            .then(if (selected) Modifier.background(Palette.accent) else Modifier.background(Palette.panel.copy(alpha = 0.72f)).border(1.dp, Palette.border, shape))
+            .clickable(onClick = onClick).padding(horizontal = 13.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(text, color = if (selected) Palette.bg else Palette.text, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+        Text(text, color = if (selected) Palette.bg else Palette.text, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1)
     }
 }
 

@@ -41,6 +41,8 @@
 - [x] Élő hangolás: azonnal, vagy automatikus újraépítés (háló/shader/világ)
 - [x] Patch (git diff) és visszaállító patch az appban, a ZIP-ben is
 - [x] CI: játék kicsekkolása, fordítási hibák alapján automatikus kizárás (exclude.txt)
+- [x] Tömör felső sáv (egy sor) és kisebb gombok
+- [x] Elemek külön megnézése: rétegek (talaj, törzs, lomb, gömbök, kapuk, ereklyék, napkapu, fekete lyuk, fénycsoportok), "Megnyitott elem" mód
 - [ ] Első CI-futás ellenőrzése a beépített játékkal
 - [ ] Törlés a játék-nézetben (elem, alkatrész, érték): a törlőmotor (src/studio/code/*, removals.ts) portja, előnézet újraépítéssel
 - [ ] Power-up gömbök és egyéb csak futás közben látható elemek menüben is (a futás már mutatja őket)

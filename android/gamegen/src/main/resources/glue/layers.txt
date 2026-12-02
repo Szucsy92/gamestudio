@@ -1,0 +1,25 @@
+# A játék-nézet rétegei: ezekkel lehet az elemeket külön-külön megnézni (a többi réteg rejtve).
+# Formátum: azonosító | felirat | stúdió-elemek (a katalógus id-i, vesszővel) | fájl vége | fajta | minta
+#  fajta: fun     – a megnevezett függvény (lokális is) elejére kerül a kapcsoló (rejtve: return)
+#         stmt    – minden sor elé, amely a mintát tartalmazza: if (látszik) <sor>
+#         sprite  – a fénycsoport (Sprites) neve a GameRenderer spriteBatches tömbjében; a rajzoló ciklus a minta
+ground|Talaj|atmos|/gl/GameRenderer.kt|fun|ground
+trees|Törzsek, ágak, gyökerek|trees,festive|/gl/GameRenderer.kt|stmt|BODY_KINDS.forEach { kind -> meshes[kind].draw(
+crowns|Lombozat|trees,festive|/gl/GameRenderer.kt|stmt|CROWN_KINDS.forEach { kind -> meshes[kind].draw(
+crowns|Lombozat|trees,festive|/gl/GameRenderer.kt|stmt|CROWN_FAR_KINDS.forEach { kind -> meshes[kind].draw(
+shadows|Árnyékfoltok|trees|/gl/GameRenderer.kt|stmt|meshes[K_SHADOW].draw(
+orbs|Power-up gömbök|orbs,follow|/gl/GameRenderer.kt|fun|drawFlowOrbs
+orbs|Power-up gömbök|orbs,follow|/gl/GameRenderer.kt|stmt|for (o in e.orbs)
+gates|Kapuk|gates|/gl/GameRenderer.kt|stmt|torusA.draw(gateBuf
+relics|Ereklyék|relics|/gl/GameRenderer.kt|fun|drawRelics
+daygates|Napkapuk|daygates|/gl/GameRenderer.kt|fun|drawDayGates
+holes|Fekete lyukak|holes|/gl/GameRenderer.kt|fun|drawBlackHoles
+spores|Spórák|holes|/gl/GameRenderer.kt|fun|drawWarpSpores
+sprite:bForestLights|Fények a fákon|festive|/gl/GameRenderer.kt|sprite|for (b in spriteBatches) drawSprites(b)
+sprite:bSnowGlow|Fényfoltok a havon|festive|/gl/GameRenderer.kt|sprite|for (b in spriteBatches) drawSprites(b)
+sprite:bPollenCore|Pollen, hópelyhek|festive,atmos|/gl/GameRenderer.kt|sprite|for (b in spriteBatches) drawSprites(b)
+sprite:bPollenGlow|Pollen-ragyogás|relics,atmos|/gl/GameRenderer.kt|sprite|for (b in spriteBatches) drawSprites(b)
+sprite:bMist|Pára|atmos|/gl/GameRenderer.kt|sprite|for (b in spriteBatches) drawSprites(b)
+sprite:bOrbHalo|Gömb-glóriák|orbs,follow|/gl/GameRenderer.kt|sprite|for (b in spriteBatches) drawSprites(b)
+sprite:bHoleGlow|Ragyogások (lyuk, kapu, ereklye)|holes,gates,daygates,relics|/gl/GameRenderer.kt|sprite|for (b in spriteBatches) drawSprites(b)
+sprite:bWarpSpores|Warp-pöttyök|holes|/gl/GameRenderer.kt|sprite|for (b in spriteBatches) drawSprites(b)

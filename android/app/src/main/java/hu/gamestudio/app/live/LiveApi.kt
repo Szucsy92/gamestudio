@@ -12,6 +12,9 @@ class StudioCamera {
     @Volatile var free = true
 }
 
+/** A játék-nézet egy rétege (pl. lombozat, kapuk): külön megjeleníthető; `elements`: a stúdió elemei, amelyekhez tartozik. */
+class GameLayer(val id: String, val label: String, val elements: List<String>)
+
 /** Egy játékelem, amelyre a kamera ráállhat. */
 class GameTarget(val id: String, val label: String, val x: Double, val y: Double, val z: Double, val radius: Double)
 
@@ -28,6 +31,8 @@ interface LiveSession {
     fun startRun()
     fun stopRun()
     fun touch(v: Double)
+    /** Csak ezek a rétegek látszanak (null = minden). */
+    fun setVisible(layers: Set<String>?)
     fun release()
 }
 

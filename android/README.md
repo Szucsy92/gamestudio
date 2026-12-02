@@ -35,6 +35,11 @@ saját renderelője fut (GameRenderer, Meshes, Shaders, PostFx, Simulation – p
   induláskor (háló, shader, világ), a játék-nézet magától újraépül (~1–2 s).
 - **Nézet**: egy ujj forgat, két ujj közelít és eltol; fent a célok (Erdő, Fa, Kapu, Napkapu, Ereklye, Fekete lyuk) – egy elem
   megnyitásakor a kamera magától rááll. *▶ Futás*: valódi futás a játék kamerájával (a húzás kormányoz); napszak és játékmód választható.
+- **Felső sáv** (egy sor, oldalra görgethető): Játék/Előnézet, ⟲ nézet, ▶/■ futás, napszak, mód, **◐ rétegek**, majd a célok.
+  A ◐ alatt az elemek külön is megnézhetők: *Minden*, *Megnyitott elem* (a fiókban nyitott elem rétegei, pl. Kapuk → csak a kapuk és a
+  ragyogásuk), vagy kézzel választott rétegek (Talaj, Törzsek, Lombozat, Árnyékfoltok, Power-up gömbök, Kapuk, Ereklyék, Napkapuk,
+  Fekete lyukak, Spórák, és a fénycsoportok egyenként). A rétegek helyét a játék kódjában a `gamegen/src/main/resources/glue/layers.txt`
+  adja meg; a gamegen oda tesz egy-egy `StudioHook.show("…")` kapcsolót (ha egy minta nem található, a build naplója jelzi).
 - **Kimenet**: *Módosított ZIP mentése* (a teljes repó + `GameStudio/CHANGES.md`, `changes.patch`, `revert.patch`), *Patch mentése*
   (git-szerű diff, a játék repójában `git apply`), *Visszaállító patch*.
 - **CI**: a workflow a játék repóját a `game/` mappába csekkolja ki (Run workflow → *game_ref*: ág/címke/commit). Ha a Kotlin fordító egy

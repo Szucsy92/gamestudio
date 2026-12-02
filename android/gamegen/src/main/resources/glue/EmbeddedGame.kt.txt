@@ -34,12 +34,21 @@ object EmbeddedGame {
 
     val modes: List<String> = GameMode.entries.map { it.name }
 
+    /** A játék-nézet rétegei (glue/layers.txt): ezekkel lehet az elemeket külön megnézni. */
+    val layers: List<GameLayer> = listOf(
+        @@LAYERS@@
+    )
+
     fun create(ctx: Context, cam: StudioCamera): LiveSession? = Session(ctx, cam)
 }
 
 /** A játék GameEngine.frame()-je hívja minden képkockában, a kamera számolása után. */
 object StudioHook {
     @Volatile var camera: StudioCamera? = null
+    /** A látható rétegek (null = minden); a játék rajzolója a gamegen beillesztett kapcsolóin kérdezi. */
+    @Volatile var visible: Set<String>? = null
+
+    @JvmStatic fun show(id: String): Boolean { val v = visible ?: return true; return id in v }
 
     @JvmStatic fun afterFrame(e: GameEngine) {
         GT.tick()
@@ -117,9 +126,10 @@ private class Session(ctx: Context, private val cam: StudioCamera) : LiveSession
     override fun startRun() { cam.free = false; engine.start() }
     override fun stopRun() { engine.exitToMenu(); cam.free = true }
     override fun touch(v: Double) { engine.touch = v.coerceIn(-1.0, 1.0) }
+    override fun setVisible(layers: Set<String>?) { StudioHook.visible = layers }
 
     override fun release() {
-        if (StudioHook.camera === cam) StudioHook.camera = null
+        if (StudioHook.camera === cam) { StudioHook.camera = null; StudioHook.visible = null }
         runCatching { audio.release() }
         scope.cancel()
     }

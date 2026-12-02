@@ -12,6 +12,7 @@ object EmbeddedGame {
     const val hooked: Boolean = false
 
     val modes: List<String> = emptyList()
+    val layers: List<GameLayer> = emptyList()
 
     fun create(ctx: Context, cam: StudioCamera): LiveSession? = null
 }
