@@ -211,7 +211,7 @@ private fun NumRow(model: Model, row: StudioRow, edits: Map<String, Double>, sto
             Text(fmt(v, r.int) + (row.unit?.let { " $it" } ?: ""), color = if (changed) Palette.accent else Palette.muted, fontSize = 13.sp)
             RevertButton(changed) { store.revert(row.ids) }
         }
-        Slider(
+        StudioSlider(
             value = v.toFloat().coerceIn(lo.toFloat(), hi.toFloat()),
             onValueChange = { f -> val q = quantize(f.toDouble(), r); store.setValues(row.ids.map { it to q }) },
             valueRange = lo.toFloat()..hi.toFloat(),
@@ -240,7 +240,7 @@ private fun Swatch(color: Color) {
 private fun ChannelSlider(name: String, value: Float, max: Float, onChange: (Float) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(name, color = Palette.muted, fontSize = 12.sp, modifier = Modifier.padding(end = 8.dp))
-        Slider(value = value.coerceIn(0f, max), onValueChange = onChange, valueRange = 0f..max, modifier = Modifier.weight(1f))
+        StudioSlider(value = value.coerceIn(0f, max), onValueChange = onChange, valueRange = 0f..max, modifier = Modifier.weight(1f))
     }
 }
 

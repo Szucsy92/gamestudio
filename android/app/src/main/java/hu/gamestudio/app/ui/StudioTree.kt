@@ -254,7 +254,7 @@ private fun CrownRow(c: CrownControl, store: StudioStore) {
             Text(fmt(c.value, s.int) + (s.unit?.let { " $it" } ?: ""), color = if (c.changed) Palette.accent else Palette.muted, fontSize = 13.sp)
             if (c.changed) Text("↺", color = Palette.accent, fontSize = 18.sp, modifier = Modifier.clickable { store.revert(c.ids) }.padding(horizontal = 10.dp, vertical = 6.dp))
         }
-        Slider(
+        StudioSlider(
             value = c.value.toFloat().coerceIn(c.min.toFloat(), c.max.toFloat()),
             onValueChange = { f -> val v = quantizeCrown(f.toDouble(), c); store.setValues(c.ids.map { it to v }) },
             valueRange = c.min.toFloat()..c.max.toFloat(),
@@ -287,7 +287,7 @@ private fun ParamRow(s: ParamSpec, value: Double, base: Double, onChange: (Doubl
             Text(fmt(value, s.int) + (s.unit?.let { " $it" } ?: ""), color = if (changed) Palette.accent else Palette.muted, fontSize = 13.sp)
             if (changed) Text("↺", color = Palette.accent, fontSize = 18.sp, modifier = Modifier.clickable { onChange(base) }.padding(horizontal = 10.dp, vertical = 6.dp))
         }
-        Slider(
+        StudioSlider(
             value = value.toFloat().coerceIn(s.min.toFloat(), s.max.toFloat()),
             onValueChange = { f -> onChange(quantize(f.toDouble(), s)) },
             valueRange = s.min.toFloat()..s.max.toFloat(),
@@ -313,7 +313,7 @@ private fun LodCard(model: Model, store: StudioStore, busy: Boolean) {
             Text("Cél: az eredeti háromszögek", color = Palette.muted, fontSize = 12.sp, modifier = Modifier.weight(1f))
             Text("${target.roundToInt()}%", color = Palette.text, fontSize = 13.sp)
         }
-        Slider(value = target, onValueChange = { target = it }, valueRange = 25f..100f, steps = 14)
+        StudioSlider(value = target, onValueChange = { target = it }, valueRange = 25f..100f, steps = 14)
         Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             ActionButton("Ennél a fajnál", enabled = !busy, onClick = { store.optimizeTrees(target / 100.0, true) })
             ActionButton("Mind a ${tree.count} fajnál", outline = true, enabled = !busy, onClick = { store.optimizeTrees(target / 100.0, false) })

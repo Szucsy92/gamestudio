@@ -34,6 +34,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -112,7 +113,8 @@ fun StudioScreen(graph: AppGraph) {
     var open by remember { mutableStateOf<String?>(null) }
     // A látható rétegek: minden / a megnyitott elem rétegei / kézzel választottak (az elemek külön megnézéséhez)
     // alapból a megnyitott elem külön látszik (elem nélkül a teljes játék)
-    var layerMode by remember { mutableStateOf("element") }
+    // alapból a teljes játék látszik (minden réteg), Szabad módban; az "Elem külön" kapcsolóval csak a kiválasztott elem
+    var layerMode by remember { mutableStateOf("all") }
     var customLayers by remember { mutableStateOf(setOf<String>()) }
     var layersOpen by remember { mutableStateOf(false) }
     val openElement = open?.takeIf { it.startsWith("el:") }?.removePrefix("el:")
@@ -257,19 +259,21 @@ fun StudioScreen(graph: AppGraph) {
             Viewport(Modifier.fillMaxSize(), onTap = { open = null })
         }
         // Felső sáv: cím, a vezérlők (sortöréssel), a célok egy görgethető sorban, a rétegek (ha nyitva); alatta az üzenetek.
-        Column(Modifier.align(Alignment.TopStart).fillMaxWidth().statusBarsPadding().padding(top = 6.dp)) {
+        val adjusting by Adjusting.active.collectAsState()
+        val barAlpha by androidx.compose.animation.core.animateFloatAsState(if (adjusting) 0.15f else 1f, label = "bar")
+        Column(Modifier.align(Alignment.TopStart).fillMaxWidth().statusBarsPadding().padding(top = 4.dp).graphicsLayer { alpha = barAlpha }) {
             val s = session
             val liveHere = liveOn && shaderProg == null && s != null
             // cím egy sorban, alatta a vezérlők sortöréssel (semmi nem lóg ki a képből), alatta a célok
-            Text(
-                "GameStudio · " + (repo?.let { "${model?.lits?.size ?: 0} szám" } ?: graph.updater.installedVersionName()),
-                color = Palette.muted, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 14.dp, vertical = 2.dp),
-            )
-            @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
-            androidx.compose.foundation.layout.FlowRow(
-                Modifier.fillMaxWidth().padding(horizontal = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp),
+            Row(
+                Modifier.padding(horizontal = 10.dp).clip(RoundedCornerShape(50)).background(Palette.panel.copy(alpha = 0.55f))
+                    .horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp, vertical = 5.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically,
             ) {
+                Text(
+                    "GameStudio" + (model?.let { " · ${it.lits.size}" } ?: ""),
+                    color = Palette.muted, fontSize = 11.sp, maxLines = 1, modifier = Modifier.padding(horizontal = 8.dp),
+                )
                 // a beépített játék elérhető, de most másik repó van nyitva: egy koppintással át lehet váltani (a módosítások átkerülnek)
                 if (EmbeddedGame.available && !embeddedOn && busy == null) DockChip("▶ Játék-nézet", selected = true, onClick = { store.openEmbedded(carry = edits, from = model) })
                 if (model != null) {
@@ -328,6 +332,7 @@ fun StudioScreen(graph: AppGraph) {
             open, { open = if (open == it) null else it }, { open = it }, { open = null }, graph, catalog, shaderUi,
             Modifier.align(Alignment.BottomCenter).onSizeChanged { benchH = it.height },
             liveTargets = if (liveOn && session != null && !running) targets else emptyList(), targetId = targetId, onPick = pick,
+            live = liveOn, seeThrough = adjusting,
         )
         val release = avail
         if (release != null && !dismissed) {
@@ -353,15 +358,15 @@ private fun targetElement(id: String): String? = when {
 internal fun ToggleChip(text: String, on: Boolean, onClick: () -> Unit) {
     val shape = RoundedCornerShape(50)
     Row(
-        Modifier.heightIn(min = 36.dp).clip(shape).background(Palette.panel.copy(alpha = 0.72f)).border(1.dp, if (on) Palette.accent else Palette.border, shape)
-            .clickable(onClick = onClick).padding(start = 13.dp, end = 8.dp),
+        Modifier.heightIn(min = 32.dp).clip(shape).background(Palette.bg.copy(alpha = 0.55f)).border(1.dp, if (on) Palette.accent else Palette.border.copy(alpha = 0.7f), shape)
+            .clickable(onClick = onClick).padding(start = 12.dp, end = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(text, color = Palette.text, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+        Text(text, color = Palette.text, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, maxLines = 1)
         Box(
-            Modifier.padding(start = 8.dp).width(30.dp).height(18.dp).clip(shape).background(if (on) Palette.accent else Palette.border),
+            Modifier.padding(start = 8.dp).width(28.dp).height(16.dp).clip(shape).background(if (on) Palette.accent else Palette.border),
             contentAlignment = if (on) Alignment.CenterEnd else Alignment.CenterStart,
-        ) { Box(Modifier.padding(2.dp).size(14.dp).clip(shape).background(if (on) Palette.bg else Palette.muted)) }
+        ) { Box(Modifier.padding(2.dp).size(12.dp).clip(shape).background(if (on) Palette.bg else Palette.muted)) }
     }
 }
 
@@ -388,13 +393,16 @@ private fun Viewport(modifier: Modifier, onTap: () -> Unit) {
 private fun Workbench(
     open: String?, onSelect: (String) -> Unit, onSet: (String) -> Unit, onClose: () -> Unit, graph: AppGraph, catalog: List<GameElement>?, shaderUi: ShaderUi, modifier: Modifier,
     liveTargets: List<GameTarget> = emptyList(), targetId: String = "", onPick: (GameTarget) -> Unit = {},
+    live: Boolean = false, seeThrough: Boolean = false,
 ) {
     val store = graph.studio
     val model by store.model.collectAsState()
     val edits by store.edits.collectAsState()
     val species by store.species.collectAsState()
-    val shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
-    val maxH = (LocalConfiguration.current.screenHeightDp * 0.55f).dp
+    val shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
+    val maxH = (LocalConfiguration.current.screenHeightDp * 0.5f).dp
+    // csúszka húzása közben a fiók átlátszó (a felirat és a csúszka marad), hogy a 3D nézetben látsszon a változás
+    val bgAlpha by androidx.compose.animation.core.animateFloatAsState(if (seeThrough) 0.12f else 0.94f, label = "bench")
     val density = LocalDensity.current
     val maxHpx = with(density) { maxH.toPx() }
     val closeAt = with(density) { 72.dp.toPx() }
@@ -404,7 +412,8 @@ private fun Workbench(
     val dragState = rememberDraggableState { d -> drag = (drag + d).coerceAtLeast(0f) }
     // Két fül: az Elemek (amit a játékban látsz) és a Kód (minden más szám); mindkettőben belső választósor van.
     val display = remember(catalog) { DISPLAY_IDS.mapNotNull { id -> catalog?.firstOrNull { it.id == id } } }
-    val code = remember(catalog) { catalog?.filter { it.id !in DISPLAY_IDS }.orEmpty() }
+    // beépített játéknál a Kód fülön minden szám (a fák, gömbök, napkapuk shader-számai is), az Elemek fülön a célok
+    val code = remember(catalog, live) { if (live) catalog.orEmpty() else catalog?.filter { it.id !in DISPLAY_IDS }.orEmpty() }
     val elId = open?.takeIf { it.startsWith("el:") }?.removePrefix("el:")
     // a játék-nézetben a követő gömb is az Elemek fül célja
     val onDisplay = elId != null && (elId in DISPLAY_IDS || (liveTargets.isNotEmpty() && elId == "follow"))
@@ -415,7 +424,7 @@ private fun Workbench(
         if (onDisplay && elId != null) lastDisplay = elId
         if (open == "search") lastCode = "search" else if (onCode && elId != null) lastCode = "el:$elId"
     }
-    Column(modifier.fillMaxWidth().clip(shape).background(Palette.panel).border(1.dp, Palette.border, shape).navigationBarsPadding()) {
+    Column(modifier.fillMaxWidth().clip(shape).background(Palette.panel.copy(alpha = bgAlpha)).border(1.dp, Palette.border.copy(alpha = if (seeThrough) 0.3f else 1f), shape).navigationBarsPadding()) {
         if (open != null) {
             Column(
                 Modifier.fillMaxWidth().heightIn(max = maxH).clipToBounds().layout { m, c ->
@@ -478,7 +487,7 @@ private fun Workbench(
                 val n = edits.size + treeChangedCount(model!!.tree, species)
                 DockChip(if (n > 0) "Változások $n" else "Változások", selected = open == "changes", onClick = { onSelect("changes") })
             }
-            if (shaderUi.programs.isNotEmpty()) DockChip("Shader", selected = open == "shader", onClick = { onSelect("shader") })
+            if (!live && shaderUi.programs.isNotEmpty()) DockChip("Shader", selected = open == "shader", onClick = { onSelect("shader") })
             DockChip("Frissítés", selected = open == "update", onClick = { onSelect("update") })
         }
     }
@@ -488,12 +497,12 @@ private fun Workbench(
 internal fun DockChip(text: String, selected: Boolean, onClick: () -> Unit) {
     val shape = RoundedCornerShape(50)
     Box(
-        Modifier.heightIn(min = 36.dp).clip(shape)
-            .then(if (selected) Modifier.background(Palette.accent) else Modifier.background(Palette.panel.copy(alpha = 0.72f)).border(1.dp, Palette.border, shape))
-            .clickable(onClick = onClick).padding(horizontal = 13.dp),
+        Modifier.heightIn(min = 32.dp).clip(shape)
+            .then(if (selected) Modifier.background(Palette.accent) else Modifier.background(Palette.bg.copy(alpha = 0.55f)).border(1.dp, Palette.border.copy(alpha = 0.7f), shape))
+            .clickable(onClick = onClick).padding(horizontal = 12.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(text, color = if (selected) Palette.bg else Palette.text, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+        Text(text, color = if (selected) Palette.bg else Palette.text, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, maxLines = 1)
     }
 }
 
