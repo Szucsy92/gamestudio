@@ -40,6 +40,10 @@ saját renderelője fut (GameRenderer, Meshes, Shaders, PostFx, Simulation – p
   ragyogásuk), vagy kézzel választott rétegek (Talaj, Törzsek, Lombozat, Árnyékfoltok, Power-up gömbök, Kapuk, Ereklyék, Napkapuk,
   Fekete lyukak, Spórák, és a fénycsoportok egyenként). A rétegek helyét a játék kódjában a `gamegen/src/main/resources/glue/layers.txt`
   adja meg; a gamegen oda tesz egy-egy `StudioHook.show("…")` kapcsolót (ha egy minta nem található, a build naplója jelzi).
+- **Elem külön / Teljes játék** (felső sáv): alapból a megnyitott elem egyedül látszik – a játék saját renderelőjével (a lomb, a
+  fekete lyuk stb. a játék shadereivel), a többi réteg rejtve. A gömböknél és az ereklyéknél a panel tetején változat választható
+  (Mind / Fagyasztó / Szellem / Lökéshullám, ill. Mind / Spórás spirál / Tündérgyűrű); az ereklyefajtát a gamegen a `relicShown()`
+  elejére tett szűrővel rejti. A követő gömb a Kód fülön van. A saját (kézzel rajzolt) előnézet csak beépített játék nélkül fut.
 - **Bemutató a menüben**: a csak futás közben látható elemek is megnézhetők futás nélkül. A *Gömbök* cél (vagy az Elemek → gömbök)
   mindhárom power-up gömböt a futó elé teszi, a *Gömb: …* célok egyenként; a *Követő gömb* a Követés mód piros gömbjét mutatja
   (a gamegen a `followOrbShown()` elejére egy `StudioHook.force("follow")` kapcsolót tesz).

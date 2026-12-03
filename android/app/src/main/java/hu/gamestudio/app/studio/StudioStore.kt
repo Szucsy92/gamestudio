@@ -42,6 +42,8 @@ class StudioStore(private val app: Application, private val scope: CoroutineScop
     val crownStats = MutableStateFlow<CrownStats?>(null)
     /** A lombozat látszik-e a 3D nézetben (kikapcsolva a törzs és az ágak takarás nélkül láthatók). */
     val showCrown = MutableStateFlow(true)
+    /** Az Elemek fülön megnyitott elem választott változata (pl. egy gömbtípus vagy ereklyefajta); null = mind. */
+    val variant = MutableStateFlow<String?>(null)
     /** A betöltött repó a beépített játék pillanatképe-e (csak ekkor élő a játék-nézet hangolása). */
     val embedded = MutableStateFlow(false)
     private var saveJob: Job? = null

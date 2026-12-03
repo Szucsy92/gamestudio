@@ -110,12 +110,21 @@ fun StudioScreen(graph: AppGraph) {
     val liveOn = EmbeddedGame.available && embeddedOn && useLive
     var open by remember { mutableStateOf<String?>(null) }
     // A látható rétegek: minden / a megnyitott elem rétegei / kézzel választottak (az elemek külön megnézéséhez)
-    var layerMode by remember { mutableStateOf("all") }
+    // alapból a megnyitott elem külön látszik (elem nélkül a teljes játék)
+    var layerMode by remember { mutableStateOf("element") }
     var customLayers by remember { mutableStateOf(setOf<String>()) }
     var layersOpen by remember { mutableStateOf(false) }
     val openElement = open?.takeIf { it.startsWith("el:") }?.removePrefix("el:")
+    val variant by store.variant.collectAsState()
+    // másik elem megnyitásakor a változat-választás újraindul (mind)
+    LaunchedEffect(openElement) { store.variant.value = null }
     val visibleLayers: Set<String>? = when (layerMode) {
-        "element" -> openElement?.let { id -> EmbeddedGame.layers.filter { id in it.elements }.map { it.id }.toSet().takeIf { it.isNotEmpty() } }
+        "element" -> openElement?.let { id ->
+            EmbeddedGame.layers.filter { id in it.elements }.map { it.id }
+                // ereklyefajta választva: a másik fajta rejtve
+                .filter { l -> !(l.startsWith("relic:") && variant != null && l != "relic:$variant") }
+                .toSet().takeIf { it.isNotEmpty() }
+        }
         "custom" -> customLayers.takeIf { it.isNotEmpty() }
         else -> null
     }
@@ -131,16 +140,30 @@ fun StudioScreen(graph: AppGraph) {
             sceneKind = el.scene
             // a játék-nézetben a kamera a megnyitott elemre áll (ha a világban van ilyen)
             val s = session
-            if (s != null && !s.running) {
-                // a csak futás közben látható elemek (power-up gömbök, követő gömb) bemutatója a menüben
-                val show = when { el.id == "follow" -> "follow"; el.id == "orbs" || el.scene == "orb" -> "orbs"; else -> null }
-                val shown = show?.let { s.showcase(it) }
+            if (s != null && !s.running && el.id != "orbs" && el.id != "relics") {
+                // a követő gömb bemutatója a menüben (a gömbök és ereklyék változat szerint: lent)
+                val shown = if (el.id == "follow") s.showcase("follow") else null
                 if (shown != null) { targetId = shown.id; s.focus(shown) }
                 else {
                     val want = when (el.scene) { "tree" -> "tree"; "relic" -> "secret"; "gate" -> "gate"; "daygate" -> "daygate"; "hole" -> "hole"; else -> null }
                     val t = want?.let { w -> targets.firstOrNull { it.id == w || it.id.startsWith("$w:") } }
                     if (t != null) { targetId = t.id; s.focus(t) }
                 }
+            }
+        }
+    }
+    // Gömbök és ereklyék a játék-nézetben: a választott változat (vagy mind) – a gömbök a futó elé kerülnek, az ereklyénél a kamera
+    // a választott fajtára áll (a másik fajta a rétegeknél rejtve).
+    LaunchedEffect(openElement, variant, session) {
+        val s = session ?: return@LaunchedEffect
+        if (s.running) return@LaunchedEffect
+        when (openElement) {
+            "orbs" -> s.showcase(variant?.let { "orb:$it" } ?: "orbs")?.let { t -> targetId = t.id; s.focus(t) }
+            "relics" -> {
+                delay(300)
+                val list = runCatching { s.targets() }.getOrDefault(emptyList())
+                val t = list.firstOrNull { it.id == "secret:${variant ?: ""}" } ?: list.firstOrNull { it.id.startsWith("secret:") }
+                if (t != null) { targetId = t.id; s.focus(t) }
             }
         }
     }
@@ -201,7 +224,7 @@ fun StudioScreen(graph: AppGraph) {
 
     Box(Modifier.fillMaxSize().background(Palette.bg)) {
         val tree = model?.tree
-        val spec = remember(sceneKind, model, edits) { try { buildScene(sceneKind, SceneValues(model, edits)) } catch (t: Throwable) { CrashLog.record("jelenet", t); buildScene("tree", SceneValues(null, emptyMap())) } }
+        val spec = remember(sceneKind, model, edits, variant) { try { buildScene(sceneKind, SceneValues(model, edits), variant) } catch (t: Throwable) { CrashLog.record("jelenet", t); buildScene("tree", SceneValues(null, emptyMap())) } }
         val shaderProg = if (showShader) shaders.firstOrNull { it.id == shaderId } else null
         if (model != null && shaderProg == null && liveOn) {
             LiveGameView(rebuildKey, cam, onSession = { session = it }, onTap = { open = null }, modifier = Modifier.fillMaxSize())
@@ -227,7 +250,12 @@ fun StudioScreen(graph: AppGraph) {
                 // a beépített játék elérhető, de most másik repó van nyitva: egy koppintással át lehet váltani (a módosítások átkerülnek)
                 if (EmbeddedGame.available && !embeddedOn && busy == null) DockChip("▶ Játék-nézet", selected = true, onClick = { store.openEmbedded(carry = edits, from = model) })
                 if (model != null) {
-                    if (EmbeddedGame.available && embeddedOn && shaderProg == null) DockChip(if (useLive) "Játék ✓" else "Előnézet", selected = useLive, onClick = { useLive = !useLive })
+                    // a beépített játéknál az elem külön is a játék renderelőjével látszik (a többi réteg rejtve), nem a saját előnézettel
+                    if (EmbeddedGame.available && embeddedOn && shaderProg == null) DockChip(
+                        if (layerMode == "element") "Elem külön" else "Teljes játék",
+                        selected = layerMode == "element",
+                        onClick = { layerMode = if (layerMode == "element") "all" else "element"; customLayers = emptySet() },
+                    )
                     if (shaderProg == null && !liveOn) DockChip(if (realShaders) "Shader ✓" else "Egyszerű", selected = realShaders, onClick = { realShaders = !realShaders })
                     DockChip("⟲", selected = false, onClick = {
                         resetKey++
@@ -298,7 +326,7 @@ fun StudioScreen(graph: AppGraph) {
 private val MODE_LABELS = mapOf("CLASSIC" to "Klasszikus", "SURVIVE" to "Túlélés", "FREEROAM" to "Szabad", "FOLLOW" to "Követés")
 
 /** A megjeleníthető elemek az Elemek fülön, a többi szám a Kód fülön. */
-private val DISPLAY_IDS = listOf("trees", "atmos", "orbs", "follow", "relics", "gates", "daygates", "holes", "festive")
+private val DISPLAY_IDS = listOf("trees", "atmos", "orbs", "relics", "gates", "daygates", "holes", "festive")
 
 /** Üres nézet (rács), amíg nincs betöltött repó vagy nincs benne megjeleníthető jelenet. */
 @Composable

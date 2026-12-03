@@ -148,7 +148,8 @@ private fun ring(x: Double, y: Double, z: Double, rx: Double, radius: Double, ra
 private fun dim(c: FloatArray, k: Float) = floatArrayOf(c[0] * k, c[1] * k, c[2] * k)
 
 /** A `kind` elemhez tartozó jelenet (tree, orb, relic, gate, daygate, hole, lights, atmos, world). */
-fun buildScene(kind: String, v: SceneValues): SceneSpec {
+/** `variant`: az elem egy változata (gömbtípus: FREEZER/GHOST/SHOCKWAVE, ereklye: SPIRAL/RING); null = mind. */
+fun buildScene(kind: String, v: SceneValues, variant: String? = null): SceneSpec {
     // sötét, erdei hátterű jelenet: a nappali ködszín erősen sötétítve (a fények és a gömbök így élesen kiemelkednek)
     val fog = v.color("dayFog", 0x2f8f6e).let { floatArrayOf(it[0] * 0.26f, it[1] * 0.30f, it[2] * 0.27f) }
         .map { it.coerceIn(0f, 1f) }.toFloatArray()
@@ -170,19 +171,16 @@ fun buildScene(kind: String, v: SceneValues): SceneSpec {
             val bobA = v.cur("orb.bobA") ?: 0.0
             val pulS = v.cur("orb.pulseS") ?: 0.0
             val pulA = v.cur("orb.pulseA") ?: 0.0
-            for ((i, c) in colors.withIndex()) {
-                val x = (i - 1.5) * 2.4
+            val types = listOf("FREEZER", "GHOST", "SHOCKWAVE")
+            val shown = colors.indices.filter { variant == null || types[it] == variant }.ifEmpty { colors.indices.toList() }
+            for ((slot, i) in shown.withIndex()) {
+                val c = colors[i]
+                val x = (slot - (shown.size - 1) / 2.0) * 2.4
                 val a = Anim(bobS, bobA, i * 1.3, pulS, if (size > 0) pulA / size else 0.0, i.toDouble())
                 items.add(glow(x, haloH, 0.0, haloSize, c, haloAlpha).moving(a))
                 items.add(sphere(x, h, 0.0, size, c, alpha, emi, "powerup").moving(a))
             }
-            // a Követő mód vörös gömbje: ugyanaz a gömb ember színnel, enyhén lebegve (y = magasság + sin(t · 1,7) · 0,1)
-            val ember = v.color("ember", 0xff2a1a)
-            val fx = 1.5 * 2.4
-            val fa = Anim(bobSpeed = bobS, bobAmp = bobA)
-            items.add(glow(fx, haloH, 0.0, haloSize, ember, haloAlpha).moving(fa))
-            items.add(sphere(fx, h, 0.0, size, ember, alpha, emi, "follow").moving(fa))
-            targetY = 1.2f; dist = 9.5f
+            targetY = 1.2f; dist = if (shown.size == 1) 4.5f else 9.5f
         }
         "relic" -> {
             val sec = "Visuals.Relic"
@@ -194,19 +192,24 @@ fun buildScene(kind: String, v: SceneValues): SceneSpec {
             val alpha = v.num(sec, "SPIRAL_ALPHA", .8).toFloat()
             val half = max(1, n / 2)
             val spin = v.num(sec, "SPIRAL_SPIN", .35)
-            for (arm in 0..1) for (i in 0 until half) {
+            // változat: csak a spórás spirál (SPIRAL) vagy csak a tündérgyűrű (RING) – egyedül a középen
+            val showSpiral = variant != "RING"
+            val showRing = variant != "SPIRAL"
+            val sx = if (showRing) -6.0 else 0.0
+            val rx = if (showSpiral) 6.0 else 0.0
+            if (showSpiral) for (arm in 0..1) for (i in 0 until half) {
                 val t = (i + 1.0) / half
                 val a = arm * PI + t * turns * 2 * PI
                 // a spirálkarok lassan forognak a középpont körül (SPIRAL_SPIN rad/s)
-                items.add(glow(-6 + cos(a) * rad * t, 1.2, sin(a) * rad * t, size, secret, alpha).moving(Anim(turn = Turn(-6.0, 0.0, rad * t, a, spin))))
+                items.add(glow(sx + cos(a) * rad * t, 1.2, sin(a) * rad * t, size, secret, alpha).moving(Anim(turn = Turn(sx, 0.0, rad * t, a, spin))))
             }
             val trio = listOf(v.color("spiralTrio[0]", 0xff6bd6), v.color("spiralTrio[1]", 0x6bffe1), v.color("spiralTrio[2]", 0xffd36b))
             val trioSize = v.num(sec, "TRIO_SIZE", .7)
             val trioAlpha = v.num(sec, "TRIO_ALPHA", .95).toFloat()
-            for ((i, c) in trio.withIndex()) {
+            if (showSpiral) for ((i, c) in trio.withIndex()) {
                 val t = .35 + i * .25
                 val a = i * 2.1 + t * turns * 2 * PI
-                items.add(glow(-6 + cos(a) * rad * t, 1.4, sin(a) * rad * t, trioSize, c, trioAlpha).moving(Anim(turn = Turn(-6.0, 0.0, rad * t, a, spin))))
+                items.add(glow(sx + cos(a) * rad * t, 1.4, sin(a) * rad * t, trioSize, c, trioAlpha).moving(Anim(turn = Turn(sx, 0.0, rad * t, a, spin))))
             }
             val fc = v.int(sec, "FAIRY_COUNT", 6)
             val fr = v.num(sec, "FAIRY_RADIUS", 2.3)
@@ -218,13 +221,13 @@ fun buildScene(kind: String, v: SceneValues): SceneSpec {
             val ballAlpha = v.num("Visuals.OrbSphere", "ALPHA", .5).toFloat()
             val ballEmi = (v.num("Visuals.OrbSphere", "EMISSIVE", 1.6) / 3).toFloat()
             val fairy = intArrayOf(0x2b6cff, 0x2ee88a, 0xb04dff, 0xff7a3d, 0xf6ff4f, 0xff6bd6)
-            for (i in 0 until fc) {
+            if (showRing) for (i in 0 until fc) {
                 val a = (i.toDouble() / max(1, fc)) * 2 * PI
                 val c = v.color("fairy[${i % 6}]", fairy[i % 6])
                 // a játék: szög = t · FAIRY_SPIN + k · 2π / db, y = magasság + sin(t · 1,1 + k · 1,3) · 0,12; az üveggömb az OrbSphere anyagával
-                val fan = Anim(bobSpeed = 1.1, bobAmp = .12, bobPhase = i * 1.3, turn = Turn(6.0, 0.0, fr, a, fspin))
-                items.add(glow(6 + cos(a) * fr, fh, sin(a) * fr, fg, c, fa).moving(fan))
-                items.add(sphere(6 + cos(a) * fr, fh, sin(a) * fr, fs, c, ballAlpha, ballEmi, "fairy").moving(fan))
+                val fan = Anim(bobSpeed = 1.1, bobAmp = .12, bobPhase = i * 1.3, turn = Turn(rx, 0.0, fr, a, fspin))
+                items.add(glow(rx + cos(a) * fr, fh, sin(a) * fr, fg, c, fa).moving(fan))
+                items.add(sphere(rx + cos(a) * fr, fh, sin(a) * fr, fs, c, ballAlpha, ballEmi, "fairy").moving(fan))
             }
             val cc = v.int(sec, "CLUSTER_COUNT", 34)
             val cr = v.num(sec, "CLUSTER_RADIUS", 7.5)
@@ -236,7 +239,7 @@ fun buildScene(kind: String, v: SceneValues): SceneSpec {
                 val d = Math.sqrt(rnd(i.toDouble(), 2.0)) * cr
                 items.add(glow(cos(a) * d, .3 + rnd(i.toDouble(), 3.0) * ch, sin(a) * d - 3, cs, secret, ca))
             }
-            targetY = 1.5f; dist = 22f
+            targetY = 1.5f; dist = if (variant == null) 22f else 14f
         }
         "gate" -> {
             val sec = "Visuals.GateRing"

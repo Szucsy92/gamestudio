@@ -107,14 +107,17 @@ fun main(args: Array<String>) {
 class GameInfo(val repo: String, val version: String, val sha: String, val hooked: Boolean, val zipSize: Long, val layers: List<LayerDef> = emptyList())
 
 /** A játék-nézet egy rétege (glue/layers.txt): hol kerül a kódba a kapcsolója. */
-class LayerDef(val id: String, val label: String, val elements: List<String>, val file: String, val kind: String, val pattern: String)
+class LayerDef(val id: String, val label: String, val elements: List<String>, val file: String, val kind: String, val pattern: String, val ret: String = "", val codeId: String = "")
 
 private fun readLayers(): List<LayerDef> =
     (object {}.javaClass.getResource("/glue/layers.txt")?.readText() ?: "").lines()
         .filter { it.isNotBlank() && !it.startsWith("#") }
         .mapNotNull { line ->
             val t = line.split('|')
-            if (t.size < 6) null else LayerDef(t[0].trim(), t[1].trim(), t[2].split(',').map { it.trim() }.filter { it.isNotEmpty() }, t[3].trim(), t[4].trim(), t.subList(5, t.size).joinToString("|"))
+            if (t.size < 6) null else LayerDef(
+                t[0].trim(), t[1].trim(), t[2].split(',').map { it.trim() }.filter { it.isNotEmpty() }, t[3].trim(), t[4].trim(), t[5],
+                t.getOrNull(6)?.trim().orEmpty(), t.getOrNull(7)?.trim().orEmpty(),
+            )
         }
 
 private const val SHOW = "hu.gamestudio.app.live.StudioHook.show"
@@ -122,9 +125,14 @@ private const val SHOW = "hu.gamestudio.app.live.StudioHook.show"
 /** Egy réteg kapcsolójának beillesztése; null, ha a minta nem található. */
 private fun applyLayer(text: String, d: LayerDef): String? = when (d.kind) {
     "fun" -> {
-        val re = Regex("(?m)^([ \\t]*)(?:(?:private|internal|public|inline)\\s+)*fun\\s+${Regex.escape(d.pattern)}\\s*\\([^)]*\\)\\s*\\{[ \\t]*$")
+        val re = Regex("(?m)^([ \\t]*)(?:(?:private|internal|public|inline)\\s+)*fun\\s+${Regex.escape(d.pattern)}\\s*\\([^)]*\\)\\s*(?::\\s*[\\w<>?, ]+)?\\s*\\{[ \\t]*$")
         val m = re.find(text)
-        if (m == null) null else text.substring(0, m.range.last + 1) + "\n${m.groupValues[1]}    if (!$SHOW(\"${d.id}\")) return" + text.substring(m.range.last + 1)
+        val guard = "if (!$SHOW(\"${d.codeId.ifEmpty { d.id }}\")) return" + (if (d.ret.isNotEmpty()) " ${d.ret}" else "")
+        when {
+            m == null -> null
+            text.contains(guard) -> text   // ugyanaz a kapcsoló már bent van (pl. a típusonkénti rétegek egy közös szűrője)
+            else -> text.substring(0, m.range.last + 1) + "\n${m.groupValues[1]}    $guard" + text.substring(m.range.last + 1)
+        }
     }
     "stmt" -> {
         var hit = false

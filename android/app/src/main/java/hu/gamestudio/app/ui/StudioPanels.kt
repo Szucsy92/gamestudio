@@ -1,5 +1,7 @@
 package hu.gamestudio.app.ui
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -87,6 +89,15 @@ internal fun flatten(model: Model, edits: Map<String, Double>, groups: List<Grou
 
 @Composable
 internal fun ElementPanel(model: Model, el: GameElement, edits: Map<String, Double>, store: StudioStore) {
+    val variants = ELEMENT_VARIANTS[el.id]
+    if (variants != null) {
+        // az elem változatai külön-külön vagy mind (a 3D nézet csak a választottat mutatja)
+        val variant by store.variant.collectAsState()
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            DockChip("Mind", selected = variant == null, onClick = { store.variant.value = null })
+            for ((id, label) in variants) DockChip(label, selected = variant == id, onClick = { store.variant.value = id })
+        }
+    }
     if (el.id == "trees") {
         TreePanel(model, store, el.groups, edits)
         return
@@ -363,3 +374,9 @@ internal fun SearchPanel(model: Model, catalog: List<GameElement>, edits: Map<St
         }
     }
 }
+
+/** Az elemek változatai (a játék típusnevei): ezek külön-külön is megnézhetők. */
+internal val ELEMENT_VARIANTS: Map<String, List<Pair<String, String>>> = mapOf(
+    "orbs" to listOf("FREEZER" to "Fagyasztó", "GHOST" to "Szellem", "SHOCKWAVE" to "Lökéshullám"),
+    "relics" to listOf("SPIRAL" to "Spórás spirál", "RING" to "Tündérgyűrű"),
+)
