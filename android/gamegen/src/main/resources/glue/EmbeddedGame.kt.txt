@@ -111,17 +111,33 @@ object StudioHook {
             if (dist < reach + uc * sqrt(len2) * 0.38) want += tr.id
         }
         if (want == hidden) return
+        val before = s.clearedAt.size
         for (id in hidden) if (id !in want) { s.cleared.remove(id); s.clearedAt.remove(id) }
         for (id in want) if (id !in hidden) { s.cleared.add(id); s.clearedAt[id] = s.elapsed - 1000.0 }
         hidden.clear(); hidden.addAll(want)
+        resync(s, before)
     }
+
+    /**
+     * A játék renderelője csak akkor veszi át a kitakarított fákat, ha a számuk változik. Ha ugyanannyi fát rejtünk el, mint amennyit
+     * visszaadunk, a szám nem változik – ilyenkor a régi fák maradnának elrejtve, az újak látszanának (villódzás). Egy fához nem tartozó
+     * jelölő be/ki kapcsolásával a szám mindig változik, így a renderelő minden módosítást átvesz.
+     */
+    private fun resync(s: com.woodlandweave.run.sim.Simulation, before: Int) {
+        if (s.clearedAt.size != before) return
+        if (s.clearedAt.remove(SYNC_MARK) == null) s.clearedAt[SYNC_MARK] = Double.POSITIVE_INFINITY
+    }
+    private const val SYNC_MARK = "studio:sync"
 
     /** A stúdió által elrejtett fák visszaadása (futás előtt, vagy ha a cél az egész erdő). */
     fun restoreTrees(e: GameEngine) {
         if (hidden.isEmpty()) return
         val s = e.sim
+        val before = s.clearedAt.size
         for (id in hidden) { s.cleared.remove(id); s.clearedAt.remove(id) }
+        s.clearedAt.remove(SYNC_MARK)
         hidden.clear()
+        resync(s, before)
     }
 
     /** Futás indításakor a játék úgyis üríti a kitakarított fák listáját: a stúdió nyilvántartása is ürül. */
