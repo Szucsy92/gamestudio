@@ -16,7 +16,8 @@ class StudioCamera {
 class GameLayer(val id: String, val label: String, val elements: List<String>)
 
 /** Egy játékelem, amelyre a kamera ráállhat. */
-class GameTarget(val id: String, val label: String, val x: Double, val y: Double, val z: Double, val radius: Double)
+/** `radius`: a kamera távolsága, `pitch`: a nézés emelkedése (rad) – hogy az elem egészében, jól látsszon. */
+class GameTarget(val id: String, val label: String, val x: Double, val y: Double, val z: Double, val radius: Double, val pitch: Double = 0.18)
 
 /** A beépített játék egy futó példánya a stúdió nézetében (a generált EmbeddedGame hozza létre). */
 interface LiveSession {

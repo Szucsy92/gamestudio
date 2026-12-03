@@ -18,8 +18,11 @@ import com.woodlandweave.run.sim.GameMode
 import com.woodlandweave.run.sim.Phase
 import com.woodlandweave.run.sim.groundHeight
 import com.woodlandweave.run.sim.holesAround
+import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.hypot
+import kotlin.math.max
 import kotlin.math.sin
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -54,7 +57,7 @@ object StudioHook {
     @JvmStatic fun show(id: String): Boolean { val v = visible ?: return true; return id in v }
 
     /** Kikényszerített megjelenítés (pl. a Követés mód gömbje menüben is, a stúdió bemutatójához). */
-    @Volatile var forced: Set<String> = emptySet()
+    @Volatile var forced: Set<String> = setOf("sharp")
     @JvmStatic fun force(id: String): Boolean = id in forced
 
     @JvmStatic fun afterFrame(e: GameEngine) {
@@ -82,6 +85,8 @@ private class Session(ctx: Context, private val cam: StudioCamera) : LiveSession
     init {
         engine.applySettings(settings)
         StudioHook.camera = cam
+        // éles kép, amíg a stúdió kamerája vezérel (a menü elmosása és a mélységélesség nélkül)
+        StudioHook.forced = StudioHook.forced + "sharp"
     }
 
     override val view: View get() = glView
@@ -101,15 +106,17 @@ private class Session(ctx: Context, private val cam: StudioCamera) : LiveSession
     override fun targets(): List<GameTarget> {
         val e = engine; val s = e.sim
         val out = ArrayList<GameTarget>()
-        out += GameTarget("runner", "Erdő", s.x, groundHeight(s.x, s.z) + 1.6, s.z, 16.0)
+        // áttekintés: a futó körüli erdő kissé felülről
+        out += GameTarget("runner", "Erdő", s.x, groundHeight(s.x, s.z) + 4.0, s.z, 24.0, 0.32)
+        // egy fa egészében, a törzse magasságából nézve (a futóhoz közeli, de nem rajta álló fa)
         s.trees.minByOrNull { hypot(it.x - s.x, it.z - s.z) + if (hypot(it.x - s.x, it.z - s.z) < 4) 100.0 else 0.0 }?.let {
-            out += GameTarget("tree", "Fa", it.x, groundHeight(it.x, it.z) + 9.0, it.z, 26.0)
+            out += GameTarget("tree", "Fa", it.x, groundHeight(it.x, it.z) + 8.5 * it.scale, it.z, 24.0 * max(0.8, it.scale), 0.04)
         }
-        e.gates.minByOrNull { hypot(it.x - s.x, it.z - s.z) }?.let { out += GameTarget("gate", "Kapu", it.x, groundHeight(it.x, it.z) + 2.5, it.z, 14.0) }
-        e.dayGates.minByOrNull { hypot(it.x - s.x, it.z - s.z) }?.let { out += GameTarget("daygate", "Napkapu", it.x, groundHeight(it.x, it.z) + 1.0, it.z, 14.0) }
+        e.gates.minByOrNull { hypot(it.x - s.x, it.z - s.z) }?.let { out += GameTarget("gate", "Kapu", it.x, groundHeight(it.x, it.z) + 4.6, it.z, 15.0, 0.1) }
+        e.dayGates.minByOrNull { hypot(it.x - s.x, it.z - s.z) }?.let { out += GameTarget("daygate", "Napkapu", it.x, groundHeight(it.x, it.z) + 0.5, it.z, 15.0, 0.62) }
         for (t in e.secrets.map { it.type }.distinct()) {
             e.secrets.filter { it.type == t }.minByOrNull { hypot(it.x - s.x, it.z - s.z) }?.let {
-                out += GameTarget("secret:${t.name}", "Ereklye (${t.name.lowercase()})", it.x, groundHeight(it.x, it.z) + 1.5, it.z, 10.0)
+                out += GameTarget("secret:${t.name}", "Ereklye (${t.name.lowercase()})", it.x, groundHeight(it.x, it.z) + 1.5, it.z, 12.0, 0.3)
             }
         }
         // a gömbök: menüben csak a stúdió bemutatójában vannak (a Gömbök célra koppintva), típusonként külön célként
@@ -121,13 +128,14 @@ private class Session(ctx: Context, private val cam: StudioCamera) : LiveSession
         }
         out += GameTarget("follow", "Követő gömb", s.x, groundHeight(s.x, s.z) + 1.2, s.z - SHOW_DIST, 4.0)
         holesAround(s.x, s.z, s.universe).minByOrNull { hypot(it.x - s.x, it.z - s.z) }?.let {
-            out += GameTarget("hole", "Fekete lyuk", it.x, groundHeight(it.x, it.z) + 3.0, it.z, 22.0)
+            out += GameTarget("hole", "Fekete lyuk", it.x, groundHeight(it.x, it.z) + 1.6, it.z, 24.0, 0.12)
         }
         return out
     }
 
     override fun focus(t: GameTarget) {
-        cam.tx = t.x; cam.ty = t.y; cam.tz = t.z; cam.dist = t.radius
+        cam.tx = t.x; cam.ty = t.y; cam.tz = t.z; cam.dist = t.radius; cam.pitch = t.pitch
+        cam.yaw = clearYaw(t)
         if (t.id == "runner") return
         // a futó a cél mellé kerül (a világ körülötte épül fel), a cél a kamera előtt marad
         engine.post {
@@ -156,29 +164,57 @@ private class Session(ctx: Context, private val cam: StudioCamera) : LiveSession
                     engine.orbs.clear()
                     types.forEachIndexed { i, t -> engine.orbs += Orb(PowerUp(bx + (i - (types.size - 1) / 2.0) * 2.6, bz, t, "studio-$i")) }
                 }
-                GameTarget(what, if (types.size == 1) "Gömb: ${ORB_LABELS[types[0].name] ?: types[0].name}" else "Gömbök", bx, gy, bz, if (types.size == 1) 3.2 else 7.0)
+                GameTarget(what, if (types.size == 1) "Gömb: ${ORB_LABELS[types[0].name] ?: types[0].name}" else "Gömbök", bx, gy, bz, if (types.size == 1) 3.6 else 8.0, 0.12)
             }
             what == "follow" -> {
                 engine.post { engine.orbs.clear(); s.fox = bx; s.foz = bz }
                 StudioHook.forced = StudioHook.forced + "follow"
-                GameTarget("follow", "Követő gömb", bx, gy, bz, 4.0)
+                GameTarget("follow", "Követő gömb", bx, gy, bz, 4.2, 0.12)
             }
             else -> null
         }
     }
 
     override fun clearShowcase() {
-        StudioHook.forced = emptySet()
+        StudioHook.forced = StudioHook.forced - "follow"
         engine.post { if (engine.sim.phase == Phase.MENU) engine.orbs.clear() }
     }
 
-    override fun startRun() { clearShowcase(); cam.free = false; engine.start() }
-    override fun stopRun() { engine.exitToMenu(); cam.free = true }
+    /**
+     * Az az irány (a 24 közül), ahonnan a kamera és a cél között a legkevesebb fa áll (törzs és lomb), hogy az elem ne legyen
+     * takarásban; azonos takarásnál a mostanihoz legközelebbi.
+     */
+    private fun clearYaw(t: GameTarget): Double {
+        val trees = engine.sim.trees
+        val d = t.radius * cos(t.pitch)
+        var best = cam.yaw; var bestScore = Double.MAX_VALUE
+        for (k in 0 until 24) {
+            val yaw = k * PI * 2 / 24
+            val ex = t.x + d * sin(yaw); val ez = t.z + d * cos(yaw)
+            var score = 0.0
+            for (tr in trees) {
+                if (hypot(tr.x - t.x, tr.z - t.z) < 1.2) continue   // maga a cél (a fa)
+                // a fa távolsága a kamera–cél szakasztól (vízszintesen)
+                val vx = t.x - ex; val vz = t.z - ez; val len2 = vx * vx + vz * vz
+                val u = (((tr.x - ex) * vx + (tr.z - ez) * vz) / len2).coerceIn(0.0, 1.0)
+                val dist = hypot(ex + vx * u - tr.x, ez + vz * u - tr.z)
+                val reach = 0.6 + 3.2 * tr.scale   // törzs + lomb
+                if (dist < reach) score += (1.0 - dist / reach) * (1.5 - u)   // a kamerához közeli fa jobban takar
+            }
+            var dy = abs(yaw - cam.yaw) % (PI * 2); if (dy > PI) dy = PI * 2 - dy
+            score += dy * 0.01
+            if (score < bestScore) { bestScore = score; best = yaw }
+        }
+        return best
+    }
+
+    override fun startRun() { clearShowcase(); StudioHook.forced = StudioHook.forced - "sharp"; cam.free = false; engine.start() }
+    override fun stopRun() { engine.exitToMenu(); cam.free = true; StudioHook.forced = StudioHook.forced + "sharp" }
     override fun touch(v: Double) { engine.touch = v.coerceIn(-1.0, 1.0) }
     override fun setVisible(layers: Set<String>?) { StudioHook.visible = layers }
 
     override fun release() {
-        if (StudioHook.camera === cam) { StudioHook.camera = null; StudioHook.visible = null; StudioHook.forced = emptySet() }
+        if (StudioHook.camera === cam) { StudioHook.camera = null; StudioHook.visible = null; StudioHook.forced = setOf("sharp") }
         runCatching { audio.release() }
         scope.cancel()
     }

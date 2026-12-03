@@ -44,6 +44,10 @@ saját renderelője fut (GameRenderer, Meshes, Shaders, PostFx, Simulation – p
   fekete lyuk stb. a játék shadereivel), a többi réteg rejtve. A gömböknél és az ereklyéknél a panel tetején változat választható
   (Mind / Fagyasztó / Szellem / Lökéshullám, ill. Mind / Spórás spirál / Tündérgyűrű); az ereklyefajtát a gamegen a `relicShown()`
   elejére tett szűrővel rejti. A követő gömb a Kód fülön van. A saját (kézzel rajzolt) előnézet csak beépített játék nélkül fut.
+- **Éles kép**: a játék menüje elmosást, glitch-et és mélységélességet tesz a képre; a stúdió kamerájával ezek ki vannak kapcsolva
+  (a gamegen `StudioHook.force("sharp")` kapcsolót tesz az Effects és a PostFx kódjába). Futás közben (▶) a játék saját effektjei látszanak.
+- **Kamera**: egy célra (vagy egy elem megnyitásakor) a kamera úgy áll be, hogy az elem egészében látsszon (a fa a törzse
+  magasságából, a napkapu felülről), és abból az irányból, ahonnan a legkevesebb fa takarja.
 - **Bemutató a menüben**: a csak futás közben látható elemek is megnézhetők futás nélkül. A *Gömbök* cél (vagy az Elemek → gömbök)
   mindhárom power-up gömböt a futó elé teszi, a *Gömb: …* célok egyenként; a *Követő gömb* a Követés mód piros gömbjét mutatja
   (a gamegen a `followOrbShown()` elejére egy `StudioHook.force("follow")` kapcsolót tesz).

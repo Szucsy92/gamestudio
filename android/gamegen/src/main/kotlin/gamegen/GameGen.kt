@@ -79,7 +79,7 @@ fun main(args: Array<String>) {
         for (d in layerDefs.filter { path.endsWith(it.file) }) {
             val next = applyLayer(text, d)
             if (next == null) println("gamegen: FIGYELEM – a(z) '${d.id}' réteg helye nem található ($path: ${d.pattern})")
-            else { text = next; if (d.kind != "force") foundLayers.putIfAbsent(d.id, d) }
+            else { text = next; if (d.kind !in setOf("force", "before", "replace")) foundLayers.putIfAbsent(d.id, d) }
         }
         text = text.replace("import com.woodlandweave.run.R\n", "import hu.gamestudio.app.R\n")
         if (Regex("\\bR\\.(raw|string|drawable|mipmap)\\.").containsMatchIn(text) && !text.contains("import hu.gamestudio.app.R\n")) {
@@ -101,7 +101,7 @@ fun main(args: Array<String>) {
     val sha = System.getenv("GAME_SHA").orEmpty()
     File(out, "assets/game/info.properties").writeText("repo=$repoSlug\nname=$repoName\nversion=$version\nsha=$sha\nliterals=$index\nhooked=$hooked\nzipSize=${zipFile.length()}\n")
     writeLive(javaOut, index, GameInfo(repoSlug, version, sha, hooked, zipFile.length(), foundLayers.values.toList()))
-    println("gamegen: ${sources.size} fájl, $index élő szám, $skipped kihagyva (kizárva: ${exclude.size}), kampó: $hooked, rétegek: ${foundLayers.size}/${layerDefs.filter { it.kind != "force" }.map { it.id }.distinct().size}")
+    println("gamegen: ${sources.size} fájl, $index élő szám, $skipped kihagyva (kizárva: ${exclude.size}), kampó: $hooked, rétegek: ${foundLayers.size}/${layerDefs.filter { it.kind !in setOf("force", "before", "replace") }.map { it.id }.distinct().size}")
 }
 
 class GameInfo(val repo: String, val version: String, val sha: String, val hooked: Boolean, val zipSize: Long, val layers: List<LayerDef> = emptyList())
@@ -160,6 +160,9 @@ private fun applyLayer(text: String, d: LayerDef): String? = when (d.kind) {
             }
         }
     }
+    "before" -> if (!text.contains(d.pattern) || text.contains(d.ret)) (if (text.contains(d.ret)) text else null) else
+        text.split("\n").joinToString("\n") { line -> if (!line.contains(d.pattern)) line else line.takeWhile { it == ' ' || it == '\t' } + d.ret + "\n" + line }
+    "replace" -> if (!text.contains(d.pattern)) (if (text.contains(d.ret)) text else null) else text.replace(d.pattern, d.ret)
     "force" -> if (!text.contains(d.pattern)) null else text.replace(d.pattern, d.pattern + " hu.gamestudio.app.live.StudioHook.force(\"${d.id}\") ||")
     else -> null
 }

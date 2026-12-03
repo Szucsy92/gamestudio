@@ -4,6 +4,8 @@
 #  fajta: fun     – a megnevezett függvény (lokális is) elejére kerül a kapcsoló (rejtve: return)
 #         stmt    – minden sor elé, amely a mintát tartalmazza: if (látszik) <sor>
 #         force   – a minta (egy Boolean függvény fejléce, `=`-ig) után: StudioHook.force("id") || … (megjelenítés kikényszerítése)
+#         before  – a mintát tartalmazó sor elé a 7. mező kódja (azonos behúzással)
+#         replace – a minta minden előfordulása a 7. mezőre cserélve
 #         sprite  – a fénycsoport (Sprites) neve a GameRenderer spriteBatches tömbjében; a rajzoló ciklus a minta
 ground|Talaj|atmos|/gl/GameRenderer.kt|fun|ground
 trees|Törzsek, ágak, gyökerek|trees,festive|/gl/GameRenderer.kt|stmt|BODY_KINDS.forEach { kind -> meshes[kind].draw(
@@ -28,3 +30,6 @@ sprite:bOrbHalo|Gömb-glóriák|orbs,follow|/gl/GameRenderer.kt|sprite|for (b in
 sprite:bHoleGlow|Ragyogások (lyuk, kapu, ereklye)|holes,gates,daygates,relics|/gl/GameRenderer.kt|sprite|for (b in spriteBatches) drawSprites(b)
 sprite:bWarpSpores|Warp-pöttyök|holes|/gl/GameRenderer.kt|sprite|for (b in spriteBatches) drawSprites(b)
 follow|Követő gömb|follow|/sim/Simulation.kt|force|fun followOrbShown(s: Simulation): Boolean =
+# Éles kép a stúdióban: a menü elmosása/glitch-e és a mélységélesség ki, amíg a stúdió kamerája vezérel (futás közben a játék effektjei)
+sharp|-|-|/gl/Effects.kt|before|out.blur = blur; out.glitch = glitch;|if (hu.gamestudio.app.live.StudioHook.force("sharp")) { blur = 0.0; glitch = 0.0 }
+sharp|-|-|/gl/PostFx.kt|replace|f.dof && pp.lite <|f.dof && !hu.gamestudio.app.live.StudioHook.force("sharp") && pp.lite <

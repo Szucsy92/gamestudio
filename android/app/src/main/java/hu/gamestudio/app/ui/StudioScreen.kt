@@ -215,6 +215,8 @@ fun StudioScreen(graph: AppGraph) {
     val percent by graph.updatePercent.collectAsState()
 
     LaunchedEffect(Unit) { store.restore() }
+    // a tájékoztató üzenet néhány másodperc után eltűnik (ne takarja a képet); a hibák maradnak, amíg rájuk nem koppintasz
+    LaunchedEffect(notice) { if (notice != null) { delay(4500); store.notice.value = null } }
     LaunchedEffect(model) { if (model != null) { delay(4000); store.markStable() } }
     val crash by CrashLog.live.collectAsState()
     var prevCrash by remember { mutableStateOf(CrashLog.last()) }
@@ -235,18 +237,20 @@ fun StudioScreen(graph: AppGraph) {
         } else {
             Viewport(Modifier.fillMaxSize(), onTap = { open = null })
         }
-        // Felső sáv: egyetlen görgethető sor (nézet, kamera, futás, napszak, mód, látható rétegek, célok); alatta csak az üzenetek.
+        // Felső sáv: cím, a vezérlők (sortöréssel), a célok egy görgethető sorban, a rétegek (ha nyitva); alatta az üzenetek.
         Column(Modifier.align(Alignment.TopStart).fillMaxWidth().statusBarsPadding().padding(top = 6.dp)) {
             val s = session
             val liveHere = liveOn && shaderProg == null && s != null
-            Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
+            // cím egy sorban, alatta a vezérlők sortöréssel (semmi nem lóg ki a képből), alatta a célok
+            Text(
+                "GameStudio · " + (repo?.let { "${model?.lits?.size ?: 0} szám" } ?: graph.updater.installedVersionName()),
+                color = Palette.muted, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 14.dp, vertical = 2.dp),
+            )
+            @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+            androidx.compose.foundation.layout.FlowRow(
+                Modifier.fillMaxWidth().padding(horizontal = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Column(Modifier.padding(end = 4.dp)) {
-                    Text("GameStudio", color = Palette.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                    Text(repo?.let { "${model?.lits?.size ?: 0} szám" } ?: graph.updater.installedVersionName(), color = Palette.muted, fontSize = 10.sp)
-                }
                 // a beépített játék elérhető, de most másik repó van nyitva: egy koppintással át lehet váltani (a módosítások átkerülnek)
                 if (EmbeddedGame.available && !embeddedOn && busy == null) DockChip("▶ Játék-nézet", selected = true, onClick = { store.openEmbedded(carry = edits, from = model) })
                 if (model != null) {
@@ -259,7 +263,7 @@ fun StudioScreen(graph: AppGraph) {
                     if (shaderProg == null && !liveOn) DockChip(if (realShaders) "Shader ✓" else "Egyszerű", selected = realShaders, onClick = { realShaders = !realShaders })
                     DockChip("⟲", selected = false, onClick = {
                         resetKey++
-                        if (liveHere && !s!!.running) targets.firstOrNull { it.id == targetId }?.let { t -> cam.yaw = 0.6; cam.pitch = 0.18; s.focus(t) }
+                        if (liveHere && !s!!.running) targets.firstOrNull { it.id == targetId }?.let { t -> s.focus(t) }
                     })
                 }
                 if (liveHere) {
@@ -278,14 +282,19 @@ fun StudioScreen(graph: AppGraph) {
                         }
                         DockChip("◐ $label ${if (layersOpen) "▴" else "▾"}", selected = visibleLayers != null, onClick = { layersOpen = !layersOpen })
                     }
-                    if (!running) {
-                        Box(Modifier.width(1.dp).height(22.dp).background(Palette.border))
-                        for (t in targets) DockChip(t.label, selected = t.id == targetId, onClick = {
-                            targetId = t.id
-                            val shown = if (t.id == "orbs" || t.id == "follow" || t.id.startsWith("orb:")) s!!.showcase(t.id) else null
-                            s!!.focus(shown ?: t)
-                        })
-                    }
+                }
+            }
+            if (liveHere && !running && targets.isNotEmpty()) {
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 6.dp).horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Ugrás:", color = Palette.muted, fontSize = 11.sp)
+                    for (t in targets) DockChip(t.label, selected = t.id == targetId, onClick = {
+                        targetId = t.id
+                        val shown = if (t.id == "orbs" || t.id == "follow" || t.id.startsWith("orb:")) s!!.showcase(t.id) else null
+                        s!!.focus(shown ?: t)
+                    })
                 }
             }
             // A rétegek: egy elem (vagy több) külön megnézése; a többi rejtve.
