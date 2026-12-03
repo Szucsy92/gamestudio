@@ -130,10 +130,18 @@ fun StudioScreen(graph: AppGraph) {
         if (el != null) {
             sceneKind = el.scene
             // a játék-nézetben a kamera a megnyitott elemre áll (ha a világban van ilyen)
-            val want = when (el.scene) { "tree" -> "tree"; "relic" -> "secret"; "gate" -> "gate"; "daygate" -> "daygate"; "hole" -> "hole"; else -> null }
-            val t = want?.let { w -> targets.firstOrNull { it.id == w || it.id.startsWith("$w:") } }
             val s = session
-            if (t != null && s != null && !s.running) { targetId = t.id; s.focus(t) }
+            if (s != null && !s.running) {
+                // a csak futás közben látható elemek (power-up gömbök, követő gömb) bemutatója a menüben
+                val show = when { el.id == "follow" -> "follow"; el.id == "orbs" || el.scene == "orb" -> "orbs"; else -> null }
+                val shown = show?.let { s.showcase(it) }
+                if (shown != null) { targetId = shown.id; s.focus(shown) }
+                else {
+                    val want = when (el.scene) { "tree" -> "tree"; "relic" -> "secret"; "gate" -> "gate"; "daygate" -> "daygate"; "hole" -> "hole"; else -> null }
+                    val t = want?.let { w -> targets.firstOrNull { it.id == w || it.id.startsWith("$w:") } }
+                    if (t != null) { targetId = t.id; s.focus(t) }
+                }
+            }
         }
     }
     // A szerkesztések a játék élő számaiba; ami csak induláskor olvasódik (háló, shader, világ), annál újraépül a játék-nézet.
@@ -216,6 +224,8 @@ fun StudioScreen(graph: AppGraph) {
                     Text("GameStudio", color = Palette.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                     Text(repo?.let { "${model?.lits?.size ?: 0} szám" } ?: graph.updater.installedVersionName(), color = Palette.muted, fontSize = 10.sp)
                 }
+                // a beépített játék elérhető, de most másik repó van nyitva: egy koppintással át lehet váltani (a módosítások átkerülnek)
+                if (EmbeddedGame.available && !embeddedOn && busy == null) DockChip("▶ Játék-nézet", selected = true, onClick = { store.openEmbedded(carry = edits, from = model) })
                 if (model != null) {
                     if (EmbeddedGame.available && embeddedOn && shaderProg == null) DockChip(if (useLive) "Játék ✓" else "Előnézet", selected = useLive, onClick = { useLive = !useLive })
                     if (shaderProg == null && !liveOn) DockChip(if (realShaders) "Shader ✓" else "Egyszerű", selected = realShaders, onClick = { realShaders = !realShaders })
@@ -242,7 +252,11 @@ fun StudioScreen(graph: AppGraph) {
                     }
                     if (!running) {
                         Box(Modifier.width(1.dp).height(22.dp).background(Palette.border))
-                        for (t in targets) DockChip(t.label, selected = t.id == targetId, onClick = { targetId = t.id; s!!.focus(t) })
+                        for (t in targets) DockChip(t.label, selected = t.id == targetId, onClick = {
+                            targetId = t.id
+                            val shown = if (t.id == "orbs" || t.id == "follow" || t.id.startsWith("orb:")) s!!.showcase(t.id) else null
+                            s!!.focus(shown ?: t)
+                        })
                     }
                 }
             }

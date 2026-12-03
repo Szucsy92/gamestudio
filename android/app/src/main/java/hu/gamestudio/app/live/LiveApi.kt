@@ -31,6 +31,9 @@ interface LiveSession {
     fun startRun()
     fun stopRun()
     fun touch(v: Double)
+    /** Bemutató a menüben (gömbök, követő gömb): a csak futás közben látható elemek a futó elé; a cél, amire a kamera álljon. */
+    fun showcase(what: String): GameTarget?
+    fun clearShowcase()
     /** Csak ezek a rétegek látszanak (null = minden). */
     fun setVisible(layers: Set<String>?)
     fun release()

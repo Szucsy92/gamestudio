@@ -2,6 +2,7 @@
 # Formátum: azonosító | felirat | stúdió-elemek (a katalógus id-i, vesszővel) | fájl vége | fajta | minta
 #  fajta: fun     – a megnevezett függvény (lokális is) elejére kerül a kapcsoló (rejtve: return)
 #         stmt    – minden sor elé, amely a mintát tartalmazza: if (látszik) <sor>
+#         force   – a minta (egy Boolean függvény fejléce, `=`-ig) után: StudioHook.force("id") || … (megjelenítés kikényszerítése)
 #         sprite  – a fénycsoport (Sprites) neve a GameRenderer spriteBatches tömbjében; a rajzoló ciklus a minta
 ground|Talaj|atmos|/gl/GameRenderer.kt|fun|ground
 trees|Törzsek, ágak, gyökerek|trees,festive|/gl/GameRenderer.kt|stmt|BODY_KINDS.forEach { kind -> meshes[kind].draw(
@@ -23,3 +24,4 @@ sprite:bMist|Pára|atmos|/gl/GameRenderer.kt|sprite|for (b in spriteBatches) dra
 sprite:bOrbHalo|Gömb-glóriák|orbs,follow|/gl/GameRenderer.kt|sprite|for (b in spriteBatches) drawSprites(b)
 sprite:bHoleGlow|Ragyogások (lyuk, kapu, ereklye)|holes,gates,daygates,relics|/gl/GameRenderer.kt|sprite|for (b in spriteBatches) drawSprites(b)
 sprite:bWarpSpores|Warp-pöttyök|holes|/gl/GameRenderer.kt|sprite|for (b in spriteBatches) drawSprites(b)
+follow|Követő gömb|follow|/sim/Simulation.kt|force|fun followOrbShown(s: Simulation): Boolean =

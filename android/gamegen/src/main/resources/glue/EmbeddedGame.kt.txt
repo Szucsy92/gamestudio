@@ -4,6 +4,9 @@ package hu.gamestudio.app.live
 import android.content.Context
 import android.view.View
 import com.woodlandweave.run.GameEngine
+import com.woodlandweave.run.Orb
+import com.woodlandweave.run.sim.PowerUp
+import com.woodlandweave.run.sim.PowerUpType
 import com.woodlandweave.run.audio.ForestAudio
 import com.woodlandweave.run.audio.Haptics
 import com.woodlandweave.run.data.Settings
@@ -49,6 +52,10 @@ object StudioHook {
     @Volatile var visible: Set<String>? = null
 
     @JvmStatic fun show(id: String): Boolean { val v = visible ?: return true; return id in v }
+
+    /** Kikényszerített megjelenítés (pl. a Követés mód gömbje menüben is, a stúdió bemutatójához). */
+    @Volatile var forced: Set<String> = emptySet()
+    @JvmStatic fun force(id: String): Boolean = id in forced
 
     @JvmStatic fun afterFrame(e: GameEngine) {
         GT.tick()
@@ -105,6 +112,14 @@ private class Session(ctx: Context, private val cam: StudioCamera) : LiveSession
                 out += GameTarget("secret:${t.name}", "Ereklye (${t.name.lowercase()})", it.x, groundHeight(it.x, it.z) + 1.5, it.z, 10.0)
             }
         }
+        // a gömbök: menüben csak a stúdió bemutatójában vannak (a Gömbök célra koppintva), típusonként külön célként
+        val orbs = e.orbs.filter { it.taken == null }
+        if (orbs.isEmpty()) out += GameTarget("orbs", "Gömbök", s.x, groundHeight(s.x, s.z) + 1.2, s.z - SHOW_DIST, 7.0)
+        else {
+            if (orbs.size > 1) out += GameTarget("orbs", "Gömbök", orbs.map { it.p.x }.average(), groundHeight(s.x, s.z) + 1.2, orbs.map { it.p.z }.average(), 7.0)
+            for (t in PowerUpType.entries) out += GameTarget("orb:${t.name}", "Gömb: ${ORB_LABELS[t.name] ?: t.name.lowercase()}", s.x, groundHeight(s.x, s.z) + 1.2, s.z - SHOW_DIST, 3.2)
+        }
+        out += GameTarget("follow", "Követő gömb", s.x, groundHeight(s.x, s.z) + 1.2, s.z - SHOW_DIST, 4.0)
         holesAround(s.x, s.z, s.universe).minByOrNull { hypot(it.x - s.x, it.z - s.z) }?.let {
             out += GameTarget("hole", "Fekete lyuk", it.x, groundHeight(it.x, it.z) + 3.0, it.z, 22.0)
         }
@@ -123,14 +138,52 @@ private class Session(ctx: Context, private val cam: StudioCamera) : LiveSession
         }
     }
 
-    override fun startRun() { cam.free = false; engine.start() }
+    /**
+     * Bemutató a menüben: a csak futás közben megjelenő elemek a futó elé. "orbs": mindhárom power-up gömb egymás mellett;
+     * "orb:<TÍPUS>": csak az az egy; "follow": a Követés mód piros gömbje. A visszaadott célra áll a kamera.
+     */
+    override fun showcase(what: String): GameTarget? {
+        val s = engine.sim
+        if (s.phase != Phase.MENU) return null
+        val bx = s.x; val bz = s.z - SHOW_DIST
+        val gy = groundHeight(bx, bz) + 1.2
+        return when {
+            what == "orbs" || what.startsWith("orb:") -> {
+                val types = if (what == "orbs") PowerUpType.entries.toList() else PowerUpType.entries.filter { it.name == what.removePrefix("orb:") }
+                if (types.isEmpty()) return null
+                StudioHook.forced = StudioHook.forced - "follow"
+                engine.post {
+                    engine.orbs.clear()
+                    types.forEachIndexed { i, t -> engine.orbs += Orb(PowerUp(bx + (i - (types.size - 1) / 2.0) * 2.6, bz, t, "studio-$i")) }
+                }
+                GameTarget(what, if (types.size == 1) "Gömb: ${ORB_LABELS[types[0].name] ?: types[0].name}" else "Gömbök", bx, gy, bz, if (types.size == 1) 3.2 else 7.0)
+            }
+            what == "follow" -> {
+                engine.post { engine.orbs.clear(); s.fox = bx; s.foz = bz }
+                StudioHook.forced = StudioHook.forced + "follow"
+                GameTarget("follow", "Követő gömb", bx, gy, bz, 4.0)
+            }
+            else -> null
+        }
+    }
+
+    override fun clearShowcase() {
+        StudioHook.forced = emptySet()
+        engine.post { if (engine.sim.phase == Phase.MENU) engine.orbs.clear() }
+    }
+
+    override fun startRun() { clearShowcase(); cam.free = false; engine.start() }
     override fun stopRun() { engine.exitToMenu(); cam.free = true }
     override fun touch(v: Double) { engine.touch = v.coerceIn(-1.0, 1.0) }
     override fun setVisible(layers: Set<String>?) { StudioHook.visible = layers }
 
     override fun release() {
-        if (StudioHook.camera === cam) { StudioHook.camera = null; StudioHook.visible = null }
+        if (StudioHook.camera === cam) { StudioHook.camera = null; StudioHook.visible = null; StudioHook.forced = emptySet() }
         runCatching { audio.release() }
         scope.cancel()
     }
 }
+
+/** A bemutató gömbjei ilyen messze a futó előtt (m). */
+private const val SHOW_DIST = 6.0
+private val ORB_LABELS = mapOf("FREEZER" to "fagyasztó", "GHOST" to "szellem", "SHOCKWAVE" to "lökéshullám")

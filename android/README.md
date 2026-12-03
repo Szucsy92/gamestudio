@@ -40,6 +40,11 @@ saját renderelője fut (GameRenderer, Meshes, Shaders, PostFx, Simulation – p
   ragyogásuk), vagy kézzel választott rétegek (Talaj, Törzsek, Lombozat, Árnyékfoltok, Power-up gömbök, Kapuk, Ereklyék, Napkapuk,
   Fekete lyukak, Spórák, és a fénycsoportok egyenként). A rétegek helyét a játék kódjában a `gamegen/src/main/resources/glue/layers.txt`
   adja meg; a gamegen oda tesz egy-egy `StudioHook.show("…")` kapcsolót (ha egy minta nem található, a build naplója jelzi).
+- **Bemutató a menüben**: a csak futás közben látható elemek is megnézhetők futás nélkül. A *Gömbök* cél (vagy az Elemek → gömbök)
+  mindhárom power-up gömböt a futó elé teszi, a *Gömb: …* célok egyenként; a *Követő gömb* a Követés mód piros gömbjét mutatja
+  (a gamegen a `followOrbShown()` elejére egy `StudioHook.force("follow")` kapcsolót tesz).
+- Ha korábban kézzel megnyitott játék-ZIP van betöltve, a stúdió induláskor magától átvált a beépített játékra (a módosítások
+  átkerülnek, ahol a szám ugyanaz); más repónál a felső sávban a *▶ Játék-nézet* vált át.
 - **Kimenet**: *Módosított ZIP mentése* (a teljes repó + `GameStudio/CHANGES.md`, `changes.patch`, `revert.patch`), *Patch mentése*
   (git-szerű diff, a játék repójában `git apply`), *Visszaállító patch*.
 - **CI**: a workflow a játék repóját a `game/` mappába csekkolja ki (Run workflow → *game_ref*: ág/címke/commit). Ha a Kotlin fordító egy
