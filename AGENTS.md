@@ -33,7 +33,7 @@ use the editor.
 
 - `src/tree/mesh.ts` mirrors the Kotlin emitted by `src/tree/kotlin.ts` formula for formula (same hash salts, order, Float32 rounding); change both together and re-check with a compiled Kotlin run, because the preview must be exactly the mesh the game builds.
 - Every tunable value is declared once in `PARAM_SPECS` (`src/tree/params.ts`) and becomes a per-species Kotlin array; file defaults there must keep reproducing `Meshes_Reference_Tree.kt` exactly so untouched species stay unchanged.
-- The game repo is data, not code: it is loaded as a ZIP in the browser (`src/studio/repo.ts`, kept in IndexedDB; the built-in default is a CDN asset), and the export patches numbers in place (`patchSource`) so every other byte of the repo stays identical. `src/kotlin/` only feeds the tree tests.
+- The game repo is data, not code: it is loaded as a ZIP in the browser (`src/studio/repo.ts`, kept in IndexedDB; the built-in default is a CDN asset), and the export patches numbers in place (`patchSource`) so every other byte of the repo stays identical.
 
 - The 3D view is always full screen; all controls live in the bottom workbench (dock of element chips + one drawer that opens upwards, `src/routes/index.tsx`) on every screen size. Lists are fold-outs (`Fold`/`GroupList` in `src/components/ValuePanel.tsx`); never add side panels or top bars.
 - Every number shown comes from scanning the repo's Kotlin (`src/studio/scan.ts`); Hungarian named controls with a 3D preview are pattern references in `src/studio/curated.ts` (`#` = any number), so they survive value changes. Tree values are the repo's `TREE_*` arrays; the preview follows the repo's tree variant via `BuildOptions.soilBottom`.

@@ -435,14 +435,6 @@ ${kotlinArrays(species)}
 `;
 }
 
-/** The reference Meshes.kt with its tree section replaced by the tuned one. */
-export function buildMeshesKt(template: string, species: SpeciesParams, stamp: string): string {
-  const a = template.indexOf(SECTION_START);
-  const b = template.indexOf(SECTION_END);
-  if (a < 0 || b < 0 || b < a) throw new Error("A Meshes.kt sablonban nem található a fa szakasz.");
-  return template.slice(0, a) + kotlinTreeSection(species, stamp) + template.slice(b);
-}
-
 const N_LINE = /^([ \t]*val n = if \(shadow\) 2 \* ridges else if \(lifelike\) )maxOf\(12, ([^)]*)\)( else )maxOf\(12, 2 \* ridges\)$/m;
 const FLARE_FOR = /^([ \t]*)for \(y in doubleArrayOf\((\.5, \.8, 1\.1, 1\.25, 1\.45, 1\.7, 2\.05, 2\.45, 2\.95, 3\.55, 4\.2, 5\.0)\)\) \{$/m;
 const FLARE_TOP_LINE = /^([ \t]*)private val TREE_FLARE_TOP = .*$/m;

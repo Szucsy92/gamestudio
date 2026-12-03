@@ -14,9 +14,7 @@ class GameElement(
     /** A 3D nézet jelenete: tree, orb, relic, gate, daygate, hole, lights, atmos vagy world. */
     val scene: String,
     val groups: List<Group>,
-) {
-    val rowCount: Int get() = groups.sumOf { it.rows.size }
-}
+)
 
 private class Def(val id: String, val label: String, val short: String, val scene: String)
 

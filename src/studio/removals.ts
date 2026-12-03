@@ -48,10 +48,6 @@ export interface Catalog {
 const ORDER: Record<ItemKind, number> = { element: 0, object: 1, part: 2, anim: 3, value: 4 };
 const catalogs = new WeakMap<Model, Catalog>();
 
-export function programFor(model: Model): Program {
-  return catalogFor(model).P;
-}
-
 function findFileS(P: Program, suffix: string): FileSyntax | undefined {
   for (const [p, f] of P.files) if (p === suffix || p.endsWith("/" + suffix)) return f;
   return undefined;
@@ -683,13 +679,6 @@ export function numberSpans(model: Model, edits: ReadonlyMap<string, number>): M
 }
 
 /** Items in tree order for an element (for lists). */
-export function flatTree(nodes: TreeNode[]): RemovalItem[] {
-  const out: RemovalItem[] = [];
-  const walk = (ns: TreeNode[]) => ns.forEach((n) => (out.push(n.item), walk(n.children)));
-  walk(nodes);
-  return out;
-}
-
 export function itemLabel(cat: Catalog, id: string, model: Model, labels?: Map<string, string>): string {
   const it = cat.items.get(id);
   if (it) return it.label;

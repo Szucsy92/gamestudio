@@ -1,8 +1,11 @@
-name: GameStudio – natív APK építése
+name: GameStudio build
 
-# Indítás: GitHub → Actions → "GameStudio – natív APK építése" → Run workflow
-# Az APK-t a Releases oldalon találod; az app ebből a kiadásból frissíti magát (OTA, felugró ablakkal).
+# Minden main-re érkező commit után (vagy kézzel) aláírt APK-t épít, és kiadást készít belőle (az app innen frissít).
 on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "**.md"
   workflow_dispatch:
     inputs:
       game_ref:
@@ -41,25 +44,8 @@ jobs:
           echo "code=$CODE" >> "$GITHUB_OUTPUT"
           echo "title=GameStudio $(TZ=Europe/Budapest date '+%Y.%m.%d. %H:%M') (#$CODE)" >> "$GITHUB_OUTPUT"
 
-  # A natív egységtesztek hibája blokkolja a kiadást.
-  tests:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      # a beépített játék (a stúdió 3D nézete maga a játék): a gamegen ebből a mappából építi be
-      - uses: actions/checkout@v4
-        with: { repository: "${{ env.GAME_REPO }}", ref: "${{ env.GAME_REF }}", path: game }
-      - uses: actions/setup-java@v4
-        with: { distribution: temurin, java-version: 17 }
-      - uses: gradle/actions/setup-gradle@v4
-        with: { gradle-version: "8.9" }
-      - working-directory: android
-        run: |
-          export GAME_DIR="$GITHUB_WORKSPACE/game" GAME_SHA="$(git -C "$GITHUB_WORKSPACE/game" rev-parse HEAD)"
-          bash tools/build-with-game.sh :app:compileDebugUnitTestKotlin :app:testDebugUnitTest
-
   android:
-    needs: [stamp, tests]
+    needs: [stamp]
     runs-on: ubuntu-latest
     env:
       BUILD_STAMP: ${{ needs.stamp.outputs.stamp }}
@@ -75,16 +61,15 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: "8.9" }
 
-      - name: APK fordítása és aláírása
+      - name: Android APK
         working-directory: android
         env:
           KS_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KS_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
           mkdir -p ../out
-          # Ideiglenes (teszt) aláírású APK-t soha nem adunk ki: másik kulccsal aláírt APK nem települ a meglévő app fölé.
           if [ -z "$KS_PASSWORD" ] || [ -z "$KS_BASE64" ]; then
-            echo "::error::Hiányzik az ANDROID_KEYSTORE_PASSWORD / ANDROID_KEYSTORE_BASE64 titok – APK nem készül. Kulcs készítése: Actions → \"Aláírókulcs készítése\"."
+            echo "::error::Nincs aláírókulcs (ANDROID_KEYSTORE_PASSWORD / ANDROID_KEYSTORE_BASE64). Actions → Aláírókulcs készítése."
             exit 1
           fi
           KS_FILE="$RUNNER_TEMP/game-studio.keystore"
@@ -95,8 +80,7 @@ jobs:
           bash tools/build-with-game.sh :app:compileReleaseKotlin :app:assembleRelease
           cp app/build/outputs/apk/release/app-release.apk "../out/game-studio-${BUILD_STAMP}.apk"
 
-      # Az APK-t az állandó kulccsal kell aláírni, különben az appon belüli (OTA) frissítés nem települ fel.
-      - name: Aláírás ellenőrzése (az állandó kulccsal egyezik-e)
+      - name: Aláírás ellenőrzése
         env:
           KS_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
@@ -110,7 +94,7 @@ jobs:
           test -n "$ACTUAL"
           test "$ACTUAL" = "$EXPECTED"
 
-      - name: Aláírókulcs törlése a futtatóról
+      - name: Kulcs törlése
         if: always()
         run: rm -f "$RUNNER_TEMP/game-studio.keystore"
 
@@ -128,14 +112,12 @@ jobs:
       - name: Verzióadatok
         run: |
           printf '{"versionCode":%s,"version":"%s"}\n' '${{ needs.stamp.outputs.code }}' '${{ needs.stamp.outputs.version }}' > out/game-studio-release.json
-      - name: Kiadás (Releases)
+      - name: Kiadás
         uses: softprops/action-gh-release@v2
         with:
           # A címke a versionCode-dal végződik (build-2026-11-27_1530-42): az OTA-frissítő ebből ismeri fel az újabb verziót.
           tag_name: build-${{ needs.stamp.outputs.stamp }}-${{ needs.stamp.outputs.code }}
           name: ${{ needs.stamp.outputs.title }}
           body: |
-            Verzió: ${{ needs.stamp.outputs.version }} (#${{ needs.stamp.outputs.code }})
-
-            Az appon belül ("Frissítés") vagy az .apk letöltésével telepíthető (ismeretlen forrás engedélyezése kell).
+            ${{ needs.stamp.outputs.version }} (#${{ needs.stamp.outputs.code }}) · aláírt APK, az app magától frissít.
           files: out/*

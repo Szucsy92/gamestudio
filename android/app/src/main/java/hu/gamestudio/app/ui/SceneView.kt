@@ -284,9 +284,6 @@ private class SceneRenderer : GLSurfaceView.Renderer {
     private val pv = FloatArray(16)
     private val vp = FloatArray(16)
     private val model = FloatArray(16)
-    private val tmp = FloatArray(16)
-    private val camOffset = floatArrayOf(0f, 0f, 0f)
-
     /** Alapnézet a jelenethez: a kamera a jelenet közepére néz, a távolság a jelenet méretéhez igazodik. */
     fun frame(s: SceneSpec, m: TreeMesh?) {
         tx = 0f; tz = 0f

@@ -1,24 +1,7 @@
 import * as Slider from "@radix-ui/react-slider";
 import { Minus, Plus, RotateCcw } from "lucide-react";
 import { memo, useEffect, useRef } from "react";
-import { GROUPS, PARAM_SPECS, type GroupId, type ParamKey, type ParamSpec, type TreeParams } from "@/tree/params";
-
-export type TabId = GroupId | "tree";
-
-/** Short tab labels so the tab strip fits a phone held in one hand. */
-const TAB_LABEL: Record<TabId, string> = {
-  join: "Csatlakozás",
-  trunk: "Törzs",
-  roots: "Gyökerek",
-  base: "Talaj alatt",
-  limbs: "Ágak",
-  forks: "Mellékágak",
-  bark: "Kéreg",
-  quality: "Felbontás",
-  tree: "Fafaj",
-};
-
-export const TABS: TabId[] = [...GROUPS.map((g) => g.id), "tree"];
+import { PARAM_SPECS, type GroupId, type ParamKey, type ParamSpec, type TreeParams } from "@/tree/params";
 
 function decimals(step: number) {
   const s = String(step);
@@ -185,10 +168,6 @@ const ParamRow = memo(function ParamRow({
   );
 });
 
-export function changedIn(group: GroupId, params: TreeParams, fileValues: TreeParams) {
-  return PARAM_SPECS.filter((s) => s.group === group && Math.abs(params[s.key] - fileValues[s.key]) > 1e-9).length;
-}
-
 /** The sliders of one group (one tab). */
 export function ParamGroup({ group, params, fileValues, onChange, skip = [], ktIndex }: { group: GroupId; params: TreeParams; fileValues: TreeParams; onChange: (key: ParamKey, value: number) => void; skip?: ParamKey[]; ktIndex?: number | undefined }) {
   const specs = PARAM_SPECS.filter((s) => s.group === group && !skip.includes(s.key));
@@ -197,58 +176,6 @@ export function ParamGroup({ group, params, fileValues, onChange, skip = [], ktI
       {specs.map((s) => (
         <ParamRow key={s.key} spec={s} value={params[s.key]} fileValue={fileValues[s.key]} onChange={onChange} ktIndex={ktIndex} />
       ))}
-    </div>
-  );
-}
-
-/** Horizontally scrolling tab strip; tapping the open tab again folds the panel away. */
-export function ControlTabs({
-  active,
-  open,
-  onSelect,
-  params,
-  fileValues,
-  leading,
-}: {
-  active: TabId;
-  open: boolean;
-  onSelect: (t: TabId) => void;
-  params: TreeParams;
-  fileValues: TreeParams;
-  leading?: React.ReactNode;
-}) {
-  const strip = useRef<HTMLDivElement>(null);
-  const mounted = useRef(false);
-  useEffect(() => {
-    if (!mounted.current) {
-      mounted.current = true;
-      return;
-    }
-    strip.current?.querySelector<HTMLElement>(`[data-tab="${active}"]`)?.scrollIntoView({ inline: "nearest", block: "nearest", behavior: "smooth" });
-  }, [active]);
-  return (
-    <div ref={strip} role="tablist" aria-label="Beállítás csoportok" className="no-scrollbar flex gap-1.5 overflow-x-auto px-3 py-2 lg:flex-wrap lg:overflow-visible lg:px-4">
-      {leading}
-      {TABS.map((t) => {
-        const n = t === "tree" ? 0 : changedIn(t, params, fileValues);
-        const on = active === t && open;
-        return (
-          <button
-            key={t}
-            type="button"
-            role="tab"
-            data-tab={t}
-            aria-selected={active === t}
-            onClick={() => onSelect(t)}
-            className={`relative inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-full border px-3.5 text-[13px] transition lg:min-h-9 lg:px-3 lg:text-xs ${
-              on ? "border-primary bg-primary text-primary-foreground" : active === t ? "border-primary/60 text-primary" : "border-border text-foreground/80 hover:border-primary/40"
-            }`}
-          >
-            {TAB_LABEL[t]}
-            {n > 0 && <span className={`rounded-full px-1.5 font-mono text-[10px] ${on ? "bg-primary-foreground/20" : "bg-primary/15 text-primary"}`}>{n}</span>}
-          </button>
-        );
-      })}
     </div>
   );
 }
