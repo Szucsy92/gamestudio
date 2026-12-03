@@ -40,6 +40,11 @@ interface LiveSession {
     fun startRun()
     fun stopRun()
     fun touch(v: Double)
+    /** Easter egg: koppintás a képen (0..1, y lefelé); igaz, ha egy gömböt talált (felvétel, ill. a Követő gömb menekülése). */
+    fun tapAt(nx: Float, ny: Float, aspect: Float): Boolean
+    /** A játék power-up állapota (a keret rajzolásához): az éppen hatásos és az épp elmúló power-up neve. */
+    val power: String?
+    val leavingPower: String?
     /** Bemutató a menüben (gömbök, követő gömb): a csak futás közben látható elemek a futó elé; a cél, amire a kamera álljon. */
     fun showcase(what: String): GameTarget?
     fun clearShowcase()

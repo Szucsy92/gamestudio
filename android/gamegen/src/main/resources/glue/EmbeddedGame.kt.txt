@@ -22,6 +22,12 @@ import com.woodlandweave.run.sim.hash
 import com.woodlandweave.run.sim.secretsAround
 import com.woodlandweave.run.sim.gatesAround
 import com.woodlandweave.run.sim.dayGatesAround
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import com.woodlandweave.run.sim.FOLLOW_CATCH_FX
+import com.woodlandweave.run.sim.POWERUP_DURATION
+import com.woodlandweave.run.sim.BASE_SPEED
+import com.woodlandweave.run.sim.runSpeed
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -66,6 +72,12 @@ object StudioHook {
     @Volatile var forced: Set<String> = setOf("sharp")
     @JvmStatic fun force(id: String): Boolean = id in forced
 
+    /** A rövid hangok (gömb felvétele, vége, lencse-rándulás) a stúdióban is szólnak; a zene nem. */
+    @JvmStatic fun cueOk(canPlay: Boolean): Boolean = canPlay || camera != null
+
+    /** Easter egg: a Követő gömb menekülése (a kiinduló pont, az irány és a kezdet ideje a játék óráján), null = nincs. */
+    @Volatile var flee: DoubleArray? = null
+
     /** Ennyivel tolódik ki a köd (és a fák kirajzolási távolsága), hogy a kiválasztott elem a kamera távolságától függetlenül tiszta legyen. */
     @Volatile private var fogPush = 0f
     @JvmStatic fun fogExtra(): Float = fogPush
@@ -73,7 +85,8 @@ object StudioHook {
     @JvmStatic fun afterFrame(e: GameEngine) {
         GT.tick()
         val cam = camera
-        if (cam == null || !cam.free || e.sim.phase != Phase.MENU) { fogPush = 0f; return }
+        if (cam == null || !cam.free || e.sim.phase != Phase.MENU) { fogPush = 0f; flee = null; return }
+        flee?.let { f -> stepFlee(e, f) }
         fogPush = max(0.0, cam.dist - 8.0).toFloat()
         val c = e.camera
         val yaw = cam.yaw; val pitch = cam.pitch; val d = cam.dist
@@ -86,6 +99,26 @@ object StudioHook {
         // takarás nélkül: a kamera és a cél közötti fák (törzs és lomb) eltűnnek – a játék saját mechanizmusával, amellyel a
         // lökéshullám viszi el a fákat (Simulation.cleared); forgatás közben is frissül
         if (cam.unblock) { if (++unblockTick % 6 == 0) unblock(e, c.ex, c.ez, cam.tx, cam.tz, cam.clearing) } else restoreTrees(e)
+    }
+
+    /**
+     * A Követő gömb menekülése: amíg szétcsúszik és összeáll, a helyén marad; utána a kamerától elfelé elszalad ~16 m-re,
+     * ott marad egy kicsit, majd visszajön a helyére.
+     */
+    private fun stepFlee(e: GameEngine, f: DoubleArray) {
+        val s = e.sim
+        val t = s.elapsed - f[4]
+        val fx = FOLLOW_CATCH_FX
+        if (t >= fx && f[5] < 0.5) { f[5] = 1.0; if (s.foKick < 0.0) s.foKick = 0.0 }   // összeállt: a lencse rándul (a hangjával)
+        fun smooth(x: Double) = x.coerceIn(0.0, 1.0).let { it * it * (3 - 2 * it) }
+        val away = when {
+            t < fx -> 0.0
+            t < fx + 1.3 -> 16.0 * smooth((t - fx) / 1.3)
+            t < fx + 2.8 -> 16.0
+            t < fx + 4.3 -> 16.0 * (1.0 - smooth((t - fx - 2.8) / 1.5))
+            else -> { s.fox = f[0]; s.foz = f[1]; flee = null; return }
+        }
+        s.fox = f[0] + f[2] * away; s.foz = f[1] + f[3] * away
     }
 
     private var unblockTick = 0
@@ -152,7 +185,7 @@ object StudioHook {
 private class Session(ctx: Context, private val cam: StudioCamera) : LiveSession {
     private val app = ctx.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-    private val audio = ForestAudio(app)   // nincs elindítva: a stúdió néma
+    private val audio = ForestAudio(app).also { runCatching { it.start() } }   // a zene néma (hang ki); csak a rövid hangok szólnak (StudioHook.cueOk)
     private val engine = GameEngine(scope, SettingsRepo(app), audio, Haptics(app), RunLog())
     private val glView = GameView(ctx, engine)
     private var settings = Settings(sound = false, haptics = false, touch = true, mode = GameMode.FREEROAM, mood = ForestMood.MANUAL, timeOfDay = 0f)
@@ -280,6 +313,7 @@ private class Session(ctx: Context, private val cam: StudioCamera) : LiveSession
     override fun showcase(what: String): GameTarget? {
         val s = engine.sim
         if (s.phase != Phase.MENU) return null
+        showGen++; StudioHook.flee = null
         // Ha a futó egy fekete lyuk, kapu, napkapu vagy ereklye mellett áll (az előző választás odavitte), a bemutató a kiinduló helyre kerül,
         // hogy a gömbök mellett ne maradjon ott az előző elem (Elem külön nélkül sem).
         val busy = holesAround(s.x, s.z, s.universe).any { hypot(it.x - s.x, it.z - s.z) < 70.0 } ||
@@ -322,6 +356,7 @@ private class Session(ctx: Context, private val cam: StudioCamera) : LiveSession
     }
 
     override fun clearShowcase() {
+        showGen++; StudioHook.flee = null
         StudioHook.forced = StudioHook.forced - "follow"
         engine.post { if (engine.sim.phase == Phase.MENU) engine.orbs.clear() }
     }
@@ -361,6 +396,76 @@ private class Session(ctx: Context, private val cam: StudioCamera) : LiveSession
     }
     override fun stopRun() { engine.exitToMenu(); cam.free = true; StudioHook.forced = StudioHook.forced + "sharp" }
     override fun touch(v: Double) { engine.touch = v.coerceIn(-1.0, 1.0) }
+
+    /** A bemutató sorszáma: a felvett gömb csak akkor jön vissza, ha közben nem lett új bemutató. */
+    private var showGen = 0
+
+    /**
+     * Easter egg: koppintás a játék-nézetben. Power-up gömbre: felvétel, mint a játékban (eltűnik, hang, 5 s hatás, aztán az elmúlás a hangjával),
+     * utána a gömb visszakerül a helyére. A piros Követő gömbre: szétcsúszik és összeáll, mint elkapáskor, a lencse rándul (hanggal), és elszalad,
+     * majd visszajön. [nx], [ny] 0..1 a képen (y lefelé), [aspect] szélesség / magasság. Igaz, ha gömböt talált.
+     */
+    override fun tapAt(nx: Float, ny: Float, aspect: Float): Boolean {
+        val s = engine.sim
+        if (s.phase != Phase.MENU) return false
+        val c = engine.camera
+        var fx = c.tx - c.ex; var fy = c.ty - c.ey; var fz = c.tz - c.ez
+        val fl = kotlin.math.sqrt(fx * fx + fy * fy + fz * fz).takeIf { it > 1e-6 } ?: return false
+        fx /= fl; fy /= fl; fz /= fl
+        var rx = -fz; var rz = fx
+        val rl = hypot(rx, rz).takeIf { it > 1e-6 } ?: return false
+        rx /= rl; rz /= rl
+        val ux = -rz * fy; val uy = rz * fx - rx * fz; val uz = rx * fy
+        val tx = nx * 2.0 - 1.0; val ty = 1.0 - ny * 2.0
+        fun miss(px: Double, py: Double, pz: Double): Double? {
+            val vx = px - c.ex; val vy = py - c.ey; val vz = pz - c.ez
+            val depth = vx * fx + vy * fy + vz * fz
+            if (depth < 0.3) return null
+            val sx = (vx * rx + vz * rz) / (depth * TAN_HALF_FOV * aspect)
+            val sy = (vx * ux + vy * uy + vz * uz) / (depth * TAN_HALF_FOV)
+            val d = hypot((sx - tx) * aspect, sy - ty)
+            return if (d < max(0.09, 2.4 * 0.5 / (depth * TAN_HALF_FOV))) d else null
+        }
+        var best: Orb? = null; var bestD = Double.MAX_VALUE
+        for (o in runCatching { engine.orbs.toList() }.getOrDefault(emptyList())) {
+            if (o.taken != null) continue
+            val d = miss(o.p.x, groundHeight(o.p.x, o.p.z) + 1.15, o.p.z) ?: continue
+            if (d < bestD) { bestD = d; best = o }
+        }
+        val followD = if (StudioHook.force("follow")) miss(s.fox, groundHeight(s.fox, s.foz) + 1.15, s.foz) else null
+        if (followD != null && followD < bestD) {
+            if (StudioHook.flee != null) return true
+            // menekülés a kamerától elfelé (vízszintesen)
+            val dl = hypot(fx, fz).takeIf { it > 1e-6 } ?: 1.0
+            engine.post {
+                s.foCaughtT = 0.0
+                StudioHook.flee = doubleArrayOf(s.fox, s.foz, fx / dl, fz / dl, s.elapsed, 0.0)
+            }
+            return true
+        }
+        val hit = best ?: return false
+        val gen = showGen
+        engine.post {
+            if (hit.taken != null) return@post
+            hit.taken = s.elapsed
+            s.powerUp = hit.p.type; s.powerUpTime = 0.0
+            s.waveSpeed = max(BASE_SPEED, runSpeed(s))
+            engine.onPowerUp(hit.p.type)   // a játék saját felvétel-kezelője: hang, a power-up kerete, a vége a hangjával
+        }
+        // a hatás és az elmúlás után a gömb visszakerül a bemutatóba
+        scope.launch {
+            delay((POWERUP_DURATION * 1000).toLong() + 1600)
+            engine.post {
+                if (showGen == gen && s.phase == Phase.MENU && engine.orbs.none { it.p.id == hit.p.id && it.taken == null }) {
+                    engine.orbs += Orb(PowerUp(hit.p.x, hit.p.z, hit.p.type, hit.p.id))
+                }
+            }
+        }
+        return true
+    }
+
+    override val power: String? get() = engine.ui.value.power?.name
+    override val leavingPower: String? get() = engine.ui.value.leavingPower?.name
     override fun setVisible(layers: Set<String>?) { StudioHook.visible = layers }
 
     override fun release() {

@@ -267,6 +267,7 @@ fun StudioScreen(graph: AppGraph) {
         val shaderProg = if (showShader) shaders.firstOrNull { it.id == shaderId } else null
         if (model != null && shaderProg == null && liveOn) {
             LiveGameView(rebuildKey, cam, onSession = { session = it }, onTap = { open = null }, modifier = Modifier.fillMaxSize())
+            session?.let { StudioPowerFrame(it) }   // a felvett gömb kerete, mint a játékban (Easter egg)
         } else if (model != null && shaderProg != null) {
             ShaderView(shaderProg, shaderOv.toMap(), onStatus = { shaderStatus = it }, onTap = { open = null }, modifier = Modifier.fillMaxSize(), bottomInsetPx = benchH, resetKey = resetKey)
         } else if (model != null) {

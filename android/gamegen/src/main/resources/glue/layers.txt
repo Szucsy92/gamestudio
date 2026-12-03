@@ -44,3 +44,7 @@ fog|-|-|/gl/GameRenderer.kt|replace|u1(p, "uFogNear", fogNear); u1(p, "uFogFar",
 fog|-|-|/gl/GameRenderer.kt|replace|GL.glUniform2f(loc(p, "uTreeFade"), min(fogFar, fadeEnd|GL.glUniform2f(loc(p, "uTreeFade"), hu.gamestudio.app.live.StudioHook.fogExtra() + min(fogFar, fadeEnd
 fog|-|-|/gl/GameRenderer.kt|replace|fadeEnd - 3f), fadeEnd)|fadeEnd - 3f), fadeEnd + hu.gamestudio.app.live.StudioHook.fogExtra())
 fog|-|-|/gl/GameRenderer.kt|replace|if (dist > reach) continue|if (dist > reach + hu.gamestudio.app.live.StudioHook.fogExtra()) continue
+# Easter egg a stúdióban: a gömbökre koppintva a felvétel hangja (a stúdió egyébként néma: csak ezek a rövid hangok szólnak, zene nem),
+# és a játék saját felvétel-kezelője (hang, a power-up ideje és a vége)
+cues|-|-|/audio/ForestAudio.kt|replace|cueThread.execute { if (canPlay()) playPcm(|cueThread.execute { if (hu.gamestudio.app.live.StudioHook.cueOk(canPlay())) playPcm(
+pickup|-|-|/GameEngine.kt|replace|private fun onPowerUp(type: PowerUpType)|fun onPowerUp(type: PowerUpType)

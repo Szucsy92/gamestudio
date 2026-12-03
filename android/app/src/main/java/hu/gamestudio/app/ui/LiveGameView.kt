@@ -96,7 +96,11 @@ fun LiveGameView(rebuildKey: Int, cam: StudioCamera, onSession: (LiveSession?) -
                             ev.changes.forEach { it.consume() }
                         }
                         if (running) session?.touch(0.0)
-                        if (!multi && travel < slop) onTap()
+                        if (!multi && travel < slop) {
+                            // Easter egg: koppintás egy gömbre (felvétel, ill. a Követő gömb menekülése); máshová koppintva a szokásos (fiók bezárása)
+                            val hit = !running && session?.tapAt(down.position.x / w, down.position.y / h, w / h) == true
+                            if (!hit) onTap()
+                        }
                     }
                 },
             )
