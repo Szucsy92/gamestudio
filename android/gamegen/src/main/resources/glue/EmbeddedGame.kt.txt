@@ -66,10 +66,15 @@ object StudioHook {
     @Volatile var forced: Set<String> = setOf("sharp")
     @JvmStatic fun force(id: String): Boolean = id in forced
 
+    /** Ennyivel tolódik ki a köd (és a fák kirajzolási távolsága), hogy a kiválasztott elem a kamera távolságától függetlenül tiszta legyen. */
+    @Volatile private var fogPush = 0f
+    @JvmStatic fun fogExtra(): Float = fogPush
+
     @JvmStatic fun afterFrame(e: GameEngine) {
         GT.tick()
-        val cam = camera ?: return
-        if (!cam.free || e.sim.phase != Phase.MENU) return
+        val cam = camera
+        if (cam == null || !cam.free || e.sim.phase != Phase.MENU) { fogPush = 0f; return }
+        fogPush = max(0.0, cam.dist - 8.0).toFloat()
         val c = e.camera
         val yaw = cam.yaw; val pitch = cam.pitch; val d = cam.dist
         // a kamera a cél körül kering; a nézés pontja a cél alá tolva, hogy nyitott fióknál a cél a kép felső, látható részén legyen

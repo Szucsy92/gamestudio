@@ -179,8 +179,6 @@ fun StudioScreen(graph: AppGraph) {
         }
     }
     val uiScope = rememberCoroutineScope()
-    // a fáknál nappal (a nap egy irányból világít, a fa nem a fénypöttyök közötti árnyékban áll); a fák után visszaáll a korábbi napszak
-    var todBeforeTree by remember { mutableStateOf<Float?>(null) }
     // Egy cél kiválasztása az Elemek fülön: ugyanaz, mint korábban a felső gombsor (bemutató, kamera), és alatta az elem számai.
     val pick: (GameTarget) -> Unit = { t ->
         val s = session
@@ -189,13 +187,6 @@ fun StudioScreen(graph: AppGraph) {
             val showcase = t.id == "orbs" || t.id == "follow" || t.id.startsWith("orb:")
             if (!showcase) s.clearShowcase()   // az előző elem bemutatója (gömbök, követő) ne maradjon a képen
             val species = t.id.removePrefix("tree:").takeIf { t.id.startsWith("tree:") }?.toIntOrNull()
-            if (t.id.startsWith("tree")) {
-                if (todBeforeTree == null) todBeforeTree = timeOfDay
-                if (timeOfDay != .5f) { timeOfDay = .5f; s.setTimeOfDay(.5f) }
-            } else todBeforeTree?.let { prev ->
-                todBeforeTree = null
-                if (timeOfDay != prev) { timeOfDay = prev; s.setTimeOfDay(prev) }
-            }
             if (species != null) {
                 // fafajta: tiszta terepen, a kiinduló hely körül (háttérszálon megvárja, amíg a világ ott felépül)
                 uiScope.launch {
@@ -315,7 +306,7 @@ fun StudioScreen(graph: AppGraph) {
                     DockChip(if (running) "■" else "▶", selected = running, onClick = { if (s!!.running) s.stopRun() else s.startRun(); running = !running })
                     val tods = listOf(0f to "Éj", .25f to "Hajnal", .5f to "Nappal", .75f to "Alkony")
                     val tod = tods.minByOrNull { kotlin.math.abs(it.first - timeOfDay) } ?: tods[0]
-                    DockChip(tod.second, selected = false, onClick = { todBeforeTree = null; timeOfDay = tods[(tods.indexOf(tod) + 1) % tods.size].first; s!!.setTimeOfDay(timeOfDay) })
+                    DockChip(tod.second, selected = false, onClick = { timeOfDay = tods[(tods.indexOf(tod) + 1) % tods.size].first; s!!.setTimeOfDay(timeOfDay) })
                     val modes = EmbeddedGame.modes
                     if (modes.isNotEmpty()) DockChip(MODE_LABELS[gameMode] ?: gameMode, selected = false, onClick = { gameMode = modes[(modes.indexOf(gameMode) + 1) % modes.size]; s!!.setMode(gameMode) })
                     if (EmbeddedGame.layers.isNotEmpty()) {

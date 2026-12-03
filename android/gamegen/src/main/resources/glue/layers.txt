@@ -38,3 +38,9 @@ follow|Követő gömb|follow|/sim/Simulation.kt|force|fun followOrbShown(s: Simu
 # Éles kép a stúdióban: a menü elmosása/glitch-e és a mélységélesség ki, amíg a stúdió kamerája vezérel (futás közben a játék effektjei)
 sharp|-|-|/gl/Effects.kt|before|out.blur = blur; out.glitch = glitch;|if (hu.gamestudio.app.live.StudioHook.force("sharp")) { blur = 0.0; glitch = 0.0 }
 sharp|-|-|/gl/PostFx.kt|replace|f.dof && pp.lite <|f.dof && !hu.gamestudio.app.live.StudioHook.force("sharp") && pp.lite <
+# Köd a stúdióban: a kiválasztott elem a kamera távolságától függetlenül ködmentes (a köd és a fák kirajzolási távolsága a kamera
+# távolságával kitolódik; futás közben a játék saját ködje)
+fog|-|-|/gl/GameRenderer.kt|replace|u1(p, "uFogNear", fogNear); u1(p, "uFogFar", fogFar)|u1(p, "uFogNear", fogNear + hu.gamestudio.app.live.StudioHook.fogExtra()); u1(p, "uFogFar", fogFar + hu.gamestudio.app.live.StudioHook.fogExtra())
+fog|-|-|/gl/GameRenderer.kt|replace|GL.glUniform2f(loc(p, "uTreeFade"), min(fogFar, fadeEnd|GL.glUniform2f(loc(p, "uTreeFade"), hu.gamestudio.app.live.StudioHook.fogExtra() + min(fogFar, fadeEnd
+fog|-|-|/gl/GameRenderer.kt|replace|fadeEnd - 3f), fadeEnd)|fadeEnd - 3f), fadeEnd + hu.gamestudio.app.live.StudioHook.fogExtra())
+fog|-|-|/gl/GameRenderer.kt|replace|if (dist > reach) continue|if (dist > reach + hu.gamestudio.app.live.StudioHook.fogExtra()) continue
