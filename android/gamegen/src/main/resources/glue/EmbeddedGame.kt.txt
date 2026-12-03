@@ -22,10 +22,7 @@ import com.woodlandweave.run.sim.hash
 import com.woodlandweave.run.sim.secretsAround
 import com.woodlandweave.run.sim.gatesAround
 import com.woodlandweave.run.sim.dayGatesAround
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.delay
 import com.woodlandweave.run.sim.FOLLOW_CATCH_FX
-import com.woodlandweave.run.sim.POWERUP_DURATION
 import com.woodlandweave.run.sim.BASE_SPEED
 import com.woodlandweave.run.sim.runSpeed
 import kotlin.math.PI
@@ -313,7 +310,7 @@ private class Session(ctx: Context, private val cam: StudioCamera) : LiveSession
     override fun showcase(what: String): GameTarget? {
         val s = engine.sim
         if (s.phase != Phase.MENU) return null
-        showGen++; StudioHook.flee = null
+        StudioHook.flee = null
         // Ha a futó egy fekete lyuk, kapu, napkapu vagy ereklye mellett áll (az előző választás odavitte), a bemutató a kiinduló helyre kerül,
         // hogy a gömbök mellett ne maradjon ott az előző elem (Elem külön nélkül sem).
         val busy = holesAround(s.x, s.z, s.universe).any { hypot(it.x - s.x, it.z - s.z) < 70.0 } ||
@@ -356,7 +353,7 @@ private class Session(ctx: Context, private val cam: StudioCamera) : LiveSession
     }
 
     override fun clearShowcase() {
-        showGen++; StudioHook.flee = null
+        StudioHook.flee = null
         StudioHook.forced = StudioHook.forced - "follow"
         engine.post { if (engine.sim.phase == Phase.MENU) engine.orbs.clear() }
     }
@@ -397,12 +394,9 @@ private class Session(ctx: Context, private val cam: StudioCamera) : LiveSession
     override fun stopRun() { engine.exitToMenu(); cam.free = true; StudioHook.forced = StudioHook.forced + "sharp" }
     override fun touch(v: Double) { engine.touch = v.coerceIn(-1.0, 1.0) }
 
-    /** A bemutató sorszáma: a felvett gömb csak akkor jön vissza, ha közben nem lett új bemutató. */
-    private var showGen = 0
-
     /**
-     * Easter egg: koppintás a játék-nézetben. Power-up gömbre: felvétel, mint a játékban (eltűnik, hang, 5 s hatás, aztán az elmúlás a hangjával),
-     * utána a gömb visszakerül a helyére. A piros Követő gömbre: szétcsúszik és összeáll, mint elkapáskor, a lencse rándul (hanggal), és elszalad,
+     * Easter egg: koppintás a játék-nézetben. Power-up gömbre: a felvétel hatása, mint a játékban (hang, keret, 5 s, aztán az elmúlás a hangjával);
+     * a gömb közben a helyén marad. A piros Követő gömbre: szétcsúszik és összeáll, mint elkapáskor, a lencse rándul (hanggal), és elszalad,
      * majd visszajön. [nx], [ny] 0..1 a képen (y lefelé), [aspect] szélesség / magasság. Igaz, ha gömböt talált.
      */
     override fun tapAt(nx: Float, ny: Float, aspect: Float): Boolean {
@@ -444,22 +438,11 @@ private class Session(ctx: Context, private val cam: StudioCamera) : LiveSession
             return true
         }
         val hit = best ?: return false
-        val gen = showGen
         engine.post {
-            if (hit.taken != null) return@post
-            hit.taken = s.elapsed
+            // a gömb a helyén marad (nem tűnik el): csak a felvétel hatása fut – hang, keret, 5 s, aztán az elmúlás a hangjával
             s.powerUp = hit.p.type; s.powerUpTime = 0.0
             s.waveSpeed = max(BASE_SPEED, runSpeed(s))
-            engine.onPowerUp(hit.p.type)   // a játék saját felvétel-kezelője: hang, a power-up kerete, a vége a hangjával
-        }
-        // a hatás és az elmúlás után a gömb visszakerül a bemutatóba
-        scope.launch {
-            delay((POWERUP_DURATION * 1000).toLong() + 1600)
-            engine.post {
-                if (showGen == gen && s.phase == Phase.MENU && engine.orbs.none { it.p.id == hit.p.id && it.taken == null }) {
-                    engine.orbs += Orb(PowerUp(hit.p.x, hit.p.z, hit.p.type, hit.p.id))
-                }
-            }
+            engine.onPowerUp(hit.p.type)   // a játék saját felvétel-kezelője
         }
         return true
     }
