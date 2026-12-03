@@ -184,6 +184,8 @@ fun StudioScreen(graph: AppGraph) {
             val shown = if (showcase) s.showcase(t.id) else null
             s.focus(shown ?: t)
         }
+        // fafajta: a fa-szerkesztő is arra a fajra áll
+        t.id.removePrefix("tree:").takeIf { t.id.startsWith("tree:") }?.toIntOrNull()?.let { store.setActiveSpecies(it) }
         open = "el:" + (targetElement(t.id) ?: "atmos")
     }
     // nyitott fióknál az elem a kép felső, látható részére kerül (a fiók a kép alsó felét takarja)
@@ -343,7 +345,7 @@ fun StudioScreen(graph: AppGraph) {
 
 /** A játék-nézet céljához tartozó stúdió-elem (rétegek, számok); az Erdő (futó) mindent mutat. */
 private fun targetElement(id: String): String? = when {
-    id == "tree" -> "trees"
+    id == "tree" || id.startsWith("tree:") -> "trees"
     id == "orbs" || id.startsWith("orb:") -> "orbs"
     id == "follow" -> "follow"
     id == "gate" -> "gates"

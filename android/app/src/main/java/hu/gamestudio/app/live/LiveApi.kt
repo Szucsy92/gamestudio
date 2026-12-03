@@ -10,6 +10,8 @@ class StudioCamera {
     @Volatile var tz = 0.0
     /** Az elem a kép közepe fölé emelve (a félképernyő ennyiszerese): nyitott fióknál a látható, felső részre kerül. */
     @Volatile var lift = 0.0
+    /** A kamera és a cél közötti fák elrejtése (takarás nélküli nézet); az egész erdőnél ki. */
+    @Volatile var unblock = false
     /** Hamis futás közben: ilyenkor a játék saját kamerája látszik. */
     @Volatile var free = true
 }

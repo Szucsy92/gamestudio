@@ -18,6 +18,7 @@ import com.woodlandweave.run.sim.GameMode
 import com.woodlandweave.run.sim.Phase
 import com.woodlandweave.run.sim.groundHeight
 import com.woodlandweave.run.sim.holesAround
+import com.woodlandweave.run.sim.hash
 import com.woodlandweave.run.sim.secretsAround
 import com.woodlandweave.run.sim.gatesAround
 import com.woodlandweave.run.sim.dayGatesAround
@@ -75,7 +76,44 @@ object StudioHook {
         c.ey = cam.ty + d * sin(pitch)
         c.ez = cam.tz + d * cos(pitch) * cos(yaw)
         c.rotX = 0.0; c.rotY = 0.0; c.rotZ = 0.0
+        // takarás nélkül: a kamera és a cél közötti fák (törzs és lomb) eltűnnek – a játék saját mechanizmusával, amellyel a
+        // lökéshullám viszi el a fákat (Simulation.cleared); forgatás közben is frissül
+        if (cam.unblock) { if (++unblockTick % 6 == 0) unblock(e, c.ex, c.ez, cam.tx, cam.tz) } else restoreTrees(e)
     }
+
+    private var unblockTick = 0
+    /** A stúdió által elrejtett fák (csak ezeket adja vissza; a játék saját kitakarítottjait nem bántja). */
+    private val hidden = HashSet<String>()
+
+    private fun unblock(e: GameEngine, ex: Double, ez: Double, tx: Double, tz: Double) {
+        val s = e.sim
+        val vx = tx - ex; val vz = tz - ez; val len2 = vx * vx + vz * vz
+        if (len2 < 1e-6) return
+        val want = HashSet<String>()
+        for (tr in s.trees) {
+            if (hypot(tr.x - tx, tr.z - tz) < 1.2) continue   // maga a cél-fa
+            val u = ((tr.x - ex) * vx + (tr.z - ez) * vz) / len2
+            if (u < -0.05 || u > 1.0) continue
+            val uc = u.coerceIn(0.0, 1.0)
+            val dist = hypot(ex + vx * uc - tr.x, ez + vz * uc - tr.z)
+            if (dist < 0.8 + 3.4 * tr.scale) want += tr.id   // törzs és lomb
+        }
+        if (want == hidden) return
+        for (id in hidden) if (id !in want) { s.cleared.remove(id); s.clearedAt.remove(id) }
+        for (id in want) if (id !in hidden) { s.cleared.add(id); s.clearedAt[id] = s.elapsed - 1000.0 }
+        hidden.clear(); hidden.addAll(want)
+    }
+
+    /** A stúdió által elrejtett fák visszaadása (futás előtt, vagy ha a cél az egész erdő). */
+    fun restoreTrees(e: GameEngine) {
+        if (hidden.isEmpty()) return
+        val s = e.sim
+        for (id in hidden) { s.cleared.remove(id); s.clearedAt.remove(id) }
+        hidden.clear()
+    }
+
+    /** Futás indításakor a játék úgyis üríti a kitakarított fák listáját: a stúdió nyilvántartása is ürül. */
+    fun forgetTrees() { hidden.clear() }
 }
 
 private class Session(ctx: Context, private val cam: StudioCamera) : LiveSession {
@@ -117,8 +155,11 @@ private class Session(ctx: Context, private val cam: StudioCamera) : LiveSession
         // áttekintés: a futó körüli erdő kissé felülről
         out += GameTarget("runner", "Erdő", s.x, groundHeight(s.x, s.z) + 4.0, s.z, 24.0, 0.32)
         // egy fa egészében, a törzse magasságából nézve (a futóhoz közeli, de nem rajta álló fa)
-        s.trees.minByOrNull { hypot(it.x - s.x, it.z - s.z) + if (hypot(it.x - s.x, it.z - s.z) < 4) 100.0 else 0.0 }?.let {
-            out += GameTarget("tree", "Fa", it.x, groundHeight(it.x, it.z) + 8.5 * it.scale, it.z, 24.0 * max(0.8, it.scale), 0.04)
+        // fafajtánként egy fa (a játék a fajt a hely hash-éből választja, ld. GameRenderer): a legnyitottabb helyen álló a közelben
+        for (sp in 0 until TREE_SPECIES.size) {
+            val pick = s.trees.filter { speciesOf(it.x, it.z) == sp && hypot(it.x - s.x, it.z - s.z) < 70.0 }
+                .minByOrNull { t -> s.trees.count { o -> o !== t && hypot(o.x - t.x, o.z - t.z) < 7.0 } * 10.0 + hypot(t.x - s.x, t.z - s.z) * 0.05 }
+            if (pick != null) out += GameTarget("tree:$sp", TREE_SPECIES[sp], pick.x, groundHeight(pick.x, pick.z) + 8.5 * pick.scale, pick.z, 26.0 * max(0.8, pick.scale), 0.04)
         }
         e.gates.minByOrNull { hypot(it.x - s.x, it.z - s.z) }?.let { out += GameTarget("gate", "Kapu", it.x, groundHeight(it.x, it.z) + 4.6, it.z, 15.0, 0.1) }
         e.dayGates.minByOrNull { hypot(it.x - s.x, it.z - s.z) }?.let { out += GameTarget("daygate", "Napkapu", it.x, groundHeight(it.x, it.z) + 0.5, it.z, 15.0, 0.62) }
@@ -143,6 +184,8 @@ private class Session(ctx: Context, private val cam: StudioCamera) : LiveSession
 
     override fun focus(t: GameTarget) {
         cam.tx = t.x; cam.ty = t.y; cam.tz = t.z; cam.dist = t.radius; cam.pitch = t.pitch
+        // minden elemnél takarás nélkül (az egész erdő áttekintésénél nem)
+        cam.unblock = t.id != "runner"
         cam.yaw = clearYaw(t)
         if (t.id == "runner") return
         // a futó a cél mellé kerül (a világ körülötte épül fel), a cél a kamera előtt marad
@@ -225,7 +268,11 @@ private class Session(ctx: Context, private val cam: StudioCamera) : LiveSession
         return best
     }
 
-    override fun startRun() { clearShowcase(); StudioHook.forced = StudioHook.forced - "sharp"; cam.free = false; engine.start() }
+    override fun startRun() {
+        clearShowcase(); StudioHook.forced = StudioHook.forced - "sharp"; cam.free = false
+        engine.post { StudioHook.restoreTrees(engine) }
+        engine.start()
+    }
     override fun stopRun() { engine.exitToMenu(); cam.free = true; StudioHook.forced = StudioHook.forced + "sharp" }
     override fun touch(v: Double) { engine.touch = v.coerceIn(-1.0, 1.0) }
     override fun setVisible(layers: Set<String>?) { StudioHook.visible = layers }
@@ -236,6 +283,10 @@ private class Session(ctx: Context, private val cam: StudioCamera) : LiveSession
         scope.cancel()
     }
 }
+
+/** A fafajták (a játék sorrendjében) és a fajt választó hash (ugyanaz, mint a GameRenderer-ben: hash(x, z, 200) · 3). */
+private val TREE_SPECIES = listOf("Tölgy", "Fenyő", "Ősi fa")
+private fun speciesOf(x: Double, z: Double): Int = kotlin.math.min(TREE_SPECIES.size - 1, kotlin.math.floor(hash(kotlin.math.floor(x).toInt(), kotlin.math.floor(z).toInt(), 200) * TREE_SPECIES.size).toInt())
 
 /** A játék látószögének (72°) fele tangense: a cél képbeli emeléséhez. */
 private const val TAN_HALF_FOV = 0.7265

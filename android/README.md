@@ -52,6 +52,9 @@ saját renderelője fut (GameRenderer, Meshes, Shaders, PostFx, Simulation – p
   – egy koppintás a kamerát az elemre állítja (a gömböket és a követőt a futó elé teszi), alatta az elem számai. *Elem külön*
   bekapcsolva csak a kiválasztott elem látszik. Nyitott fióknál az elem a kép felső, látható részére kerül.
 - **Kapcsolók**: a be/ki gombok mellett kis kapcsoló mutatja az állapotot (zöld, jobbra = bekapcsolva).
+- **Takarás nélkül**: egy elem kiválasztásakor (és forgatás közben is) a kamera és az elem közötti fák eltűnnek – a játék saját
+  mechanizmusával, amellyel a lökéshullám viszi el a fákat (`Simulation.cleared`); az *Erdő* áttekintésnél és futás közben nem.
+  A fáknál fajtánként külön cél van (Tölgy, Fenyő, Ősi fa): a közelben a legnyitottabb helyen álló fa az adott fajból.
 - **Alapállapot**: Szabad mód, minden réteg (teljes játék); az *Elem külön* kapcsolóval csak a kiválasztott elem látszik.
 - **Kód fül**: beépített játéknál minden szám itt van (a shaderek számai is); a *Shader* fül csak beépített játék nélkül jelenik meg.
 - **Csúszka húzása közben** a fiók és a felső sáv átlátszóvá válik, hogy a 3D nézetben látsszon a változás.
