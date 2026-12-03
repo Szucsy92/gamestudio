@@ -18,6 +18,9 @@ import com.woodlandweave.run.sim.GameMode
 import com.woodlandweave.run.sim.Phase
 import com.woodlandweave.run.sim.groundHeight
 import com.woodlandweave.run.sim.holesAround
+import com.woodlandweave.run.sim.gatesAround
+import com.woodlandweave.run.sim.dayGatesAround
+import com.woodlandweave.run.sim.secretsAround
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -131,6 +134,53 @@ private class Session(ctx: Context, private val cam: StudioCamera) : LiveSession
             out += GameTarget("hole", "Fekete lyuk", it.x, groundHeight(it.x, it.z) + 1.6, it.z, 24.0, 0.12)
         }
         return out
+    }
+
+    /**
+     * Egy elem megkeresése a játék világában, akkor is, ha nincs a futó közelében: a játék determinisztikus világából
+     * (gatesAround, dayGatesAround, secretsAround, holesAround) egyre táguló körökben, a legközelebbit. Ezek az elemek csak Szabad
+     * módban vannak a világban, ezért a keresés Szabad módra vált. A visszaadott célra a focus() odaviszi a futót és a kamerát.
+     */
+    override fun find(kind: String): GameTarget? {
+        val s = engine.sim
+        if (kind == "runner") return targets().firstOrNull { it.id == "runner" }
+        if (kind == "tree") return targets().firstOrNull { it.id == "tree" }
+        if (settings.mode != GameMode.FREEROAM) setMode(GameMode.FREEROAM.name)
+        val type = kind.substringAfter(':', "")
+        val base = kind.substringBefore(':')
+        var best: GameTarget? = null; var bestD = Double.MAX_VALUE
+        for (ring in 0..12) {
+            val r = ring * 160.0
+            val n = if (ring == 0) 1 else 8 + ring * 4
+            for (k in 0 until n) {
+                val a = k * PI * 2 / n
+                val px = s.x + r * sin(a); val pz = s.z + r * cos(a)
+                val found: List<Triple<Double, Double, String>> = when (base) {
+                    "gate" -> gatesAround(px, pz).map { Triple(it.x, it.z, "") }
+                    "daygate" -> dayGatesAround(px, pz).map { Triple(it.x, it.z, "") }
+                    "hole" -> holesAround(px, pz, s.universe).map { Triple(it.x, it.z, "") }
+                    "secret" -> secretsAround(px, pz).map { Triple(it.x, it.z, it.type.name) }
+                    else -> emptyList()
+                }
+                for ((x, z, ty) in found) {
+                    if (type.isNotEmpty() && ty != type) continue
+                    val d = hypot(x - s.x, z - s.z)
+                    if (d < bestD) { bestD = d; best = targetFor(base, x, z, ty) }
+                }
+            }
+            if (best != null) return best
+        }
+        return null
+    }
+
+    private fun targetFor(base: String, x: Double, z: Double, type: String): GameTarget {
+        val gy = groundHeight(x, z)
+        return when (base) {
+            "gate" -> GameTarget("gate", "Kapu", x, gy + 4.6, z, 15.0, 0.1)
+            "daygate" -> GameTarget("daygate", "Napkapu", x, gy + 0.5, z, 15.0, 0.62)
+            "hole" -> GameTarget("hole", "Fekete lyuk", x, gy + 1.6, z, 24.0, 0.12)
+            else -> GameTarget("secret:$type", "Ereklye (${type.lowercase()})", x, gy + 1.5, z, 12.0, 0.3)
+        }
     }
 
     override fun focus(t: GameTarget) {

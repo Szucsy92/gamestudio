@@ -59,6 +59,8 @@ import androidx.compose.ui.window.DialogProperties
 import hu.gamestudio.app.AppGraph
 import hu.gamestudio.app.CrashLog
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
 import hu.gamestudio.app.studio.ShaderProgram
 import hu.gamestudio.app.UpdateCheck
 import hu.gamestudio.app.UpdateStatus
@@ -150,9 +152,10 @@ fun StudioScreen(graph: AppGraph) {
                 val shown = if (el.id == "follow") s.showcase("follow") else null
                 if (shown != null) { targetId = shown.id; s.focus(shown) }
                 else {
+                    // az elem megkeresése a játék világában (ha nincs a közelben, a futó odakerül)
                     val want = when (el.scene) { "tree" -> "tree"; "relic" -> "secret"; "gate" -> "gate"; "daygate" -> "daygate"; "hole" -> "hole"; else -> null }
-                    val t = want?.let { w -> targets.firstOrNull { it.id == w || it.id.startsWith("$w:") } }
-                    if (t != null) { targetId = t.id; s.focus(t) }
+                    val t = want?.let { w -> withContext(Dispatchers.Default) { runCatching { s.find(w) }.getOrNull() } }
+                    if (t != null) { targetId = t.id; gameMode = "FREEROAM".takeIf { want != "tree" } ?: gameMode; s.focus(t) }
                 }
             }
         }
@@ -165,10 +168,8 @@ fun StudioScreen(graph: AppGraph) {
         when (openElement) {
             "orbs" -> s.showcase(variant?.let { "orb:$it" } ?: "orbs")?.let { t -> targetId = t.id; s.focus(t) }
             "relics" -> {
-                delay(300)
-                val list = runCatching { s.targets() }.getOrDefault(emptyList())
-                val t = list.firstOrNull { it.id == "secret:${variant ?: ""}" } ?: list.firstOrNull { it.id.startsWith("secret:") }
-                if (t != null) { targetId = t.id; s.focus(t) }
+                val t = withContext(Dispatchers.Default) { runCatching { s.find(variant?.let { "secret:$it" } ?: "secret") }.getOrNull() }
+                if (t != null) { targetId = t.id; gameMode = "FREEROAM"; s.focus(t) }
             }
         }
     }
