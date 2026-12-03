@@ -60,6 +60,8 @@ import androidx.compose.ui.window.DialogProperties
 import hu.gamestudio.app.AppGraph
 import hu.gamestudio.app.CrashLog
 import kotlinx.coroutines.delay
+import kotlin.math.min
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -284,10 +286,6 @@ fun StudioScreen(graph: AppGraph) {
                     .horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp, vertical = 5.dp),
                 horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    "GameStudio" + (model?.let { " · ${it.lits.size}" } ?: ""),
-                    color = Palette.muted, fontSize = 11.sp, maxLines = 1, modifier = Modifier.padding(horizontal = 8.dp),
-                )
                 // a beépített játék elérhető, de most másik repó van nyitva: egy koppintással át lehet váltani (a módosítások átkerülnek)
                 if (EmbeddedGame.available && !embeddedOn && busy == null) DockChip("▶ Játék-nézet", selected = true, onClick = { store.openEmbedded(carry = edits, from = model) })
                 if (model != null) {
@@ -307,11 +305,6 @@ fun StudioScreen(graph: AppGraph) {
                     val tods = listOf(0f to "Éj", .25f to "Hajnal", .5f to "Nappal", .75f to "Alkony")
                     val tod = tods.minByOrNull { kotlin.math.abs(it.first - timeOfDay) } ?: tods[0]
                     DockChip(tod.second, selected = false, onClick = { timeOfDay = tods[(tods.indexOf(tod) + 1) % tods.size].first; s!!.setTimeOfDay(timeOfDay) })
-                    val modes = EmbeddedGame.modes
-                    if (modes.isNotEmpty()) DockChip(MODE_LABELS[gameMode] ?: gameMode, selected = false, onClick = { gameMode = modes[(modes.indexOf(gameMode) + 1) % modes.size]; s!!.setMode(gameMode) })
-                    if (EmbeddedGame.layers.isNotEmpty()) {
-                        DockChip("Rétegek ${if (layersOpen) "▴" else "▾"}", selected = layersOpen, onClick = { layersOpen = !layersOpen })
-                    }
                 }
             }
             // A rétegek: egy elem (vagy több) külön megnézése; a többi rejtve.
@@ -423,7 +416,13 @@ private fun Workbench(
     // A fiók tetejénél megfogva lefelé húzható: a fiók magassága a húzás mértékével csökken, elég messzire (vagy gyorsan) húzva bezárul.
     var drag by remember { mutableStateOf(0f) }
     LaunchedEffect(open) { drag = 0f }
-    val dragState = rememberDraggableState { d -> drag = (drag + d).coerceAtLeast(0f) }
+    val dragState = rememberDraggableState { d -> drag = (drag + d).coerceIn(-maxHpx, maxHpx) }
+    // Nyitáskor a fiók csak a választósorig nyílik (a csúszkák nem takarják a 3D nézetet); felfelé húzva (vagy a fogantyúra koppintva)
+    // nyílik ki teljesen, lefelé húzva vissza a választósorig, majd bezárul.
+    var expanded by remember { mutableStateOf(false) }
+    LaunchedEffect(open == null) { if (open == null) expanded = false }
+    val peekPx = with(density) { 60.dp.toPx() }
+    val expandAt = with(density) { 40.dp.toPx() }
     // Két fül: az Elemek (amit a játékban látsz) és a Kód (minden más szám); mindkettőben belső választósor van.
     val display = remember(catalog) { DISPLAY_IDS.mapNotNull { id -> catalog?.firstOrNull { it.id == id } } }
     // beépített játéknál a Kód fülön minden szám (a fák, gömbök, napkapuk shader-számai is), az Elemek fülön a célok
@@ -443,7 +442,10 @@ private fun Workbench(
             Column(
                 Modifier.fillMaxWidth().heightIn(max = maxH).clipToBounds().layout { m, c ->
                     val p = m.measure(c)
-                    layout(p.width, (p.height - drag.toInt()).coerceAtLeast(0)) { p.place(0, 0) }
+                    // választósor nélküli füleknél (Repó, Változások, Frissítés) nincs mit félig mutatni: rögtön teljes
+                    val full = expanded || !(onDisplay || onCode)
+                    val base = if (full) p.height.toFloat() else min(p.height.toFloat(), peekPx)
+                    layout(p.width, (base - drag).coerceIn(0f, p.height.toFloat()).toInt()) { p.place(0, 0) }
                 },
             ) {
                 Box(
@@ -451,14 +453,20 @@ private fun Workbench(
                         state = dragState,
                         orientation = Orientation.Vertical,
                         onDragStopped = { velocity ->
-                            if (drag > closeAt || velocity > 1200f) {
-                                animate(drag, maxHpx, animationSpec = tween(160)) { v, _ -> drag = v }
-                                onClose()
-                            } else {
-                                animate(drag, 0f, animationSpec = tween(160)) { v, _ -> drag = v }
+                            val canPeek = onDisplay || onCode
+                            when {
+                                // felfelé: teljesen ki
+                                drag < -expandAt || velocity < -1200f -> { expanded = true; drag = 0f }
+                                // lefelé a teljes fiókból: vissza a választósorig
+                                (drag > closeAt || velocity > 1200f) && expanded && canPeek -> { expanded = false; drag = 0f }
+                                drag > closeAt || velocity > 1200f -> {
+                                    animate(drag, maxHpx, animationSpec = tween(160)) { v, _ -> drag = v }
+                                    onClose()
+                                }
+                                else -> animate(drag, 0f, animationSpec = tween(160)) { v, _ -> drag = v }
                             }
                         },
-                    ),
+                    ).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { expanded = !expanded },
                     contentAlignment = Alignment.Center,
                 ) {
                     Box(Modifier.width(36.dp).height(4.dp).clip(RoundedCornerShape(50)).background(Palette.border))
@@ -494,17 +502,43 @@ private fun Workbench(
                 }
             }
         }
-        Row(Modifier.fillMaxWidth().horizontalScroll(PanelMemory.row("dock")).padding(horizontal = 10.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            DockChip("Repó", selected = open == "repo", onClick = { onSelect("repo") })
-            if (display.isNotEmpty()) DockChip("Elemek", selected = onDisplay, onClick = { onSelect("el:$lastDisplay") })
-            if (catalog != null) DockChip("Kód", selected = onCode, onClick = { onSelect(lastCode) })
-            if (model != null) {
-                val n = edits.size + treeChangedCount(model!!.tree, species)
-                DockChip(if (n > 0) "Változások $n" else "Változások", selected = open == "changes", onClick = { onSelect("changes") })
+        // Fülválasztó: lapozás és keret nélkül, egyenlő szélességű fülek; a becsukott fióknál is világít az a fül, amelyikben voltál
+        val tab = when { open == null -> null; open == "repo" -> "repo"; onDisplay -> "display"; onCode -> "code"; open == "changes" -> "changes"; open == "shader" -> "shader"; open == "update" -> "update"; else -> null }
+        var lastTab by remember { mutableStateOf<String?>(null) }
+        LaunchedEffect(tab) { if (tab != null) lastTab = tab }
+        val lit = tab ?: lastTab
+        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp)) {
+            val n = if (model != null) edits.size + treeChangedCount(model!!.tree, species) else 0
+            val tabs = buildList {
+                add(Triple("repo", "Repó", "repo"))
+                if (display.isNotEmpty()) add(Triple("display", "Elemek", "el:$lastDisplay"))
+                if (catalog != null) add(Triple("code", "Kód", lastCode))
+                if (model != null) add(Triple("changes", if (n > 0) "Változások $n" else "Változások", "changes"))
+                if (!live && shaderUi.programs.isNotEmpty()) add(Triple("shader", "Shader", "shader"))
+                add(Triple("update", "Frissítés", "update"))
             }
-            if (!live && shaderUi.programs.isNotEmpty()) DockChip("Shader", selected = open == "shader", onClick = { onSelect("shader") })
-            DockChip("Frissítés", selected = open == "update", onClick = { onSelect("update") })
+            for ((key, label, target) in tabs) {
+                TabItem(label, lit = lit == key, open = tab == key, modifier = Modifier.weight(if (key == "changes") 1.35f else 1f)) {
+                    if (tab == key) onClose() else onSelect(target)
+                }
+            }
         }
+    }
+}
+
+/** Keret nélküli fül: a választott (vagy becsukott fióknál az utoljára nyitott) fül világít. */
+@Composable
+private fun TabItem(text: String, lit: Boolean, open: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    Box(
+        modifier.heightIn(min = 40.dp).clip(RoundedCornerShape(12.dp))
+            .then(if (lit) Modifier.background(Palette.accent.copy(alpha = if (open) 0.22f else 0.14f)) else Modifier)
+            .clickable(onClick = onClick).padding(horizontal = 2.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text, color = if (lit) Palette.accent else Palette.muted, fontSize = 12.5.sp, maxLines = 1, softWrap = false,
+            fontWeight = if (lit) FontWeight.SemiBold else FontWeight.Medium,
+        )
     }
 }
 
