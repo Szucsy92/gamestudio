@@ -182,6 +182,21 @@ private class Session(ctx: Context, private val cam: StudioCamera) : LiveSession
         settings = settings.copy(timeOfDay = v.coerceIn(0f, 1f), mood = ForestMood.MANUAL); engine.applySettings(settings)
     }
 
+    private var relicCache: List<Pair<com.woodlandweave.run.sim.SecretType, com.woodlandweave.run.sim.Secret>>? = null
+
+    /** Fajtánként a kiinduló helyhez legközelebbi ereklye (a játék ereklye-rácsán, kb. 1 km-es körben keresve). */
+    private fun stableRelics(): List<Pair<com.woodlandweave.run.sim.SecretType, com.woodlandweave.run.sim.Secret>> {
+        relicCache?.let { if (it.isNotEmpty()) return it }
+        val all = HashMap<String, com.woodlandweave.run.sim.Secret>()
+        val step = 3.0 * 180.0
+        for (i in -2..2) for (j in -2..2) for (sc in secretsAround(homeX + i * step, homeZ + j * step)) all[sc.id] = sc
+        val found = com.woodlandweave.run.sim.SecretType.entries.mapNotNull { type ->
+            all.values.filter { it.type == type }.minByOrNull { hypot(it.x - homeX, it.z - homeZ) }?.let { type to it }
+        }
+        relicCache = found
+        return found
+    }
+
     override fun targets(): List<GameTarget> {
         val e = engine; val s = e.sim
         val out = ArrayList<GameTarget>()
@@ -196,10 +211,10 @@ private class Session(ctx: Context, private val cam: StudioCamera) : LiveSession
         }
         e.gates.minByOrNull { hypot(it.x - s.x, it.z - s.z) }?.let { out += GameTarget("gate", "Kapu", it.x, groundHeight(it.x, it.z) + 4.6, it.z, 15.0, 0.1) }
         e.dayGates.minByOrNull { hypot(it.x - s.x, it.z - s.z) }?.let { out += GameTarget("daygate", "Napkapu", it.x, groundHeight(it.x, it.z) + 0.5, it.z, 15.0, 0.62) }
-        for (t in e.secrets.map { it.type }.distinct()) {
-            e.secrets.filter { it.type == t }.minByOrNull { hypot(it.x - s.x, it.z - s.z) }?.let {
-                out += GameTarget("secret:${t.name}", "Ereklye (${t.name.lowercase()})", it.x, groundHeight(it.x, it.z) + 1.5, it.z, 12.0, 0.3)
-            }
+        // ereklyék: fajtánként egy rögzített példány (a kiinduló helyhez legközelebbi) – nem a futó körüli, változó listából, így a
+        // célgombok nem tűnnek el és nem cserélődnek, amikor a futó egy másik elemhez kerül
+        for ((type, it) in stableRelics()) {
+            out += GameTarget("secret:${type.name}", RELIC_LABELS[type.name] ?: "Ereklye", it.x, groundHeight(it.x, it.z) + 1.5, it.z, 12.0, 0.3)
         }
         // a gömbök: menüben csak a stúdió bemutatójában vannak (a Gömbök célra koppintva), típusonként külön célként
         val orbs = e.orbs.filter { it.taken == null }
@@ -349,6 +364,8 @@ private class Session(ctx: Context, private val cam: StudioCamera) : LiveSession
 
 /** A fafajták (a játék sorrendjében) és a fajt választó hash (ugyanaz, mint a GameRenderer-ben: hash(x, z, 200) · 3). */
 private val TREE_SPECIES = listOf("Tölgy", "Fenyő", "Ősi fa")
+private val RELIC_LABELS = mapOf("SPIRAL" to "Ereklye: spirál", "RING" to "Ereklye: gyűrű")
+
 private fun speciesOf(x: Double, z: Double): Int = kotlin.math.min(TREE_SPECIES.size - 1, kotlin.math.floor(hash(kotlin.math.floor(x).toInt(), kotlin.math.floor(z).toInt(), 200) * TREE_SPECIES.size).toInt())
 
 /** A játék látószögének (72°) fele tangense: a cél képbeli emeléséhez. */
