@@ -78,25 +78,32 @@ object StudioHook {
         c.rotX = 0.0; c.rotY = 0.0; c.rotZ = 0.0
         // takarás nélkül: a kamera és a cél közötti fák (törzs és lomb) eltűnnek – a játék saját mechanizmusával, amellyel a
         // lökéshullám viszi el a fákat (Simulation.cleared); forgatás közben is frissül
-        if (cam.unblock) { if (++unblockTick % 6 == 0) unblock(e, c.ex, c.ez, cam.tx, cam.tz) } else restoreTrees(e)
+        if (cam.unblock) { if (++unblockTick % 6 == 0) unblock(e, c.ex, c.ez, cam.tx, cam.tz, cam.clearing) } else restoreTrees(e)
     }
 
     private var unblockTick = 0
     /** A stúdió által elrejtett fák (csak ezeket adja vissza; a játék saját kitakarítottjait nem bántja). */
     private val hidden = HashSet<String>()
 
-    private fun unblock(e: GameEngine, ex: Double, ez: Double, tx: Double, tz: Double) {
+    /**
+     * Elrejtendő fák: (1) a kamera és a cél között (törzs és lomb), (2) a kamera körül (hogy ne egy lombon belülről nézzük),
+     * (3) a cél körül `clearing` méteren belül (a cél tisztáson áll; a cél-fa maga marad).
+     */
+    private fun unblock(e: GameEngine, ex: Double, ez: Double, tx: Double, tz: Double, clearing: Double) {
         val s = e.sim
         val vx = tx - ex; val vz = tz - ez; val len2 = vx * vx + vz * vz
         if (len2 < 1e-6) return
         val want = HashSet<String>()
         for (tr in s.trees) {
-            if (hypot(tr.x - tx, tr.z - tz) < 1.2) continue   // maga a cél-fa
+            val toTarget = hypot(tr.x - tx, tr.z - tz)
+            if (toTarget < 1.2) continue   // maga a cél-fa
+            val reach = 0.8 + 3.6 * tr.scale   // törzs és lomb
+            if (toTarget < clearing) { want += tr.id; continue }
+            if (hypot(tr.x - ex, tr.z - ez) < reach + 1.5) { want += tr.id; continue }
             val u = ((tr.x - ex) * vx + (tr.z - ez) * vz) / len2
-            if (u < -0.05 || u > 1.0) continue
-            val uc = u.coerceIn(0.0, 1.0)
-            val dist = hypot(ex + vx * uc - tr.x, ez + vz * uc - tr.z)
-            if (dist < 0.8 + 3.4 * tr.scale) want += tr.id   // törzs és lomb
+            if (u < 0.0 || u > 1.0) continue
+            val dist = hypot(ex + vx * u - tr.x, ez + vz * u - tr.z)
+            if (dist < reach) want += tr.id
         }
         if (want == hidden) return
         for (id in hidden) if (id !in want) { s.cleared.remove(id); s.clearedAt.remove(id) }
@@ -182,10 +189,38 @@ private class Session(ctx: Context, private val cam: StudioCamera) : LiveSession
         return out
     }
 
+    /**
+     * Fafajta bemutatása tiszta terepen: a futó (ha messze jár, pl. egy kapunál) visszakerül a kiinduló helyre – ott nincs kapu,
+     * fekete lyuk, napkapu, ereklye –, és a fa az ottani fák közül az adott fajból a legnyitottabb helyen álló.
+     * Háttérszálon hívandó (megvárja, amíg a világ a kiinduló hely körül felépül).
+     */
+    override fun findTree(species: Int): GameTarget? {
+        val s = engine.sim
+        if (s.phase != Phase.MENU) return null
+        if (hypot(s.x - homeX, s.z - homeZ) > 20.0) {
+            engine.post { s.x = homeX; s.z = homeZ; s.cell = "" }
+            var waited = 0
+            while (waited < 2000 && (hypot(s.x - homeX, s.z - homeZ) > 1.0 || s.trees.none { hypot(it.x - homeX, it.z - homeZ) < 20.0 })) { Thread.sleep(50); waited += 50 }
+            Thread.sleep(100)
+        }
+        val trees = s.trees.toList()
+        val pick = trees.filter { speciesOf(it.x, it.z) == species && hypot(it.x - homeX, it.z - homeZ) in 6.0..45.0 }
+            .minByOrNull { t -> trees.count { o -> o !== t && hypot(o.x - t.x, o.z - t.z) < 7.0 } * 10.0 + hypot(t.x - homeX, t.z - homeZ) * 0.05 }
+            ?: return null
+        return GameTarget("tree:$species", TREE_SPECIES.getOrElse(species) { "Fa" }, pick.x, groundHeight(pick.x, pick.z) + 8.5 * pick.scale, pick.z, 26.0 * max(0.8, pick.scale), 0.04)
+    }
+
     override fun focus(t: GameTarget) {
         cam.tx = t.x; cam.ty = t.y; cam.tz = t.z; cam.dist = t.radius; cam.pitch = t.pitch
-        // minden elemnél takarás nélkül (az egész erdő áttekintésénél nem)
+        // minden elemnél takarás nélkül (az egész erdő áttekintésénél nem); az elem körül tisztás
         cam.unblock = t.id != "runner"
+        cam.clearing = when {
+            t.id.startsWith("tree") -> 9.0
+            t.id == "hole" -> 12.0
+            t.id == "gate" || t.id == "daygate" -> 8.0
+            t.id.startsWith("secret") -> 7.0
+            else -> 5.0
+        }
         cam.yaw = clearYaw(t)
         if (t.id == "runner") return
         // a futó a cél mellé kerül (a világ körülötte épül fel), a cél a kamera előtt marad

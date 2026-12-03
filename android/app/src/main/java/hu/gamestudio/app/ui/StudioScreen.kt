@@ -60,6 +60,10 @@ import androidx.compose.ui.window.DialogProperties
 import hu.gamestudio.app.AppGraph
 import hu.gamestudio.app.CrashLog
 import kotlinx.coroutines.delay
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
 import hu.gamestudio.app.studio.ShaderProgram
 import hu.gamestudio.app.UpdateCheck
 import hu.gamestudio.app.UpdateStatus
@@ -174,6 +178,7 @@ fun StudioScreen(graph: AppGraph) {
             }
         }
     }
+    val uiScope = rememberCoroutineScope()
     // Egy cél kiválasztása az Elemek fülön: ugyanaz, mint korábban a felső gombsor (bemutató, kamera), és alatta az elem számai.
     val pick: (GameTarget) -> Unit = { t ->
         val s = session
@@ -181,15 +186,22 @@ fun StudioScreen(graph: AppGraph) {
         if (s != null && !s.running) {
             val showcase = t.id == "orbs" || t.id == "follow" || t.id.startsWith("orb:")
             if (!showcase) s.clearShowcase()   // az előző elem bemutatója (gömbök, követő) ne maradjon a képen
-            val shown = if (showcase) s.showcase(t.id) else null
-            s.focus(shown ?: t)
+            val species = t.id.removePrefix("tree:").takeIf { t.id.startsWith("tree:") }?.toIntOrNull()
+            if (species != null) {
+                // fafajta: tiszta terepen, a kiinduló hely körül (háttérszálon megvárja, amíg a világ ott felépül)
+                uiScope.launch {
+                    val tt = withContext(Dispatchers.Default) { runCatching { s.findTree(species) }.getOrNull() }
+                    s.focus(tt ?: t)
+                }
+            } else {
+                val shown = if (showcase) s.showcase(t.id) else null
+                s.focus(shown ?: t)
+            }
         }
         // fafajta: a fa-szerkesztő is arra a fajra áll
         t.id.removePrefix("tree:").takeIf { t.id.startsWith("tree:") }?.toIntOrNull()?.let { store.setActiveSpecies(it) }
         open = "el:" + (targetElement(t.id) ?: "atmos")
     }
-    // nyitott fióknál az elem a kép felső, látható részére kerül (a fiók a kép alsó felét takarja)
-    LaunchedEffect(open) { cam.lift = if (open != null) 0.42 else 0.0 }
     // A szerkesztések a játék élő számaiba; ami csak induláskor olvasódik (háló, shader, világ), annál újraépül a játék-nézet.
     LaunchedEffect(edits, species, embeddedOn, liveOn) {
         if (!liveOn) { GT.clear(); return@LaunchedEffect }

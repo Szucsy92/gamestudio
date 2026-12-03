@@ -12,6 +12,8 @@ class StudioCamera {
     @Volatile var lift = 0.0
     /** A kamera és a cél közötti fák elrejtése (takarás nélküli nézet); az egész erdőnél ki. */
     @Volatile var unblock = false
+    /** Ekkora tisztás a cél körül (m): az ott álló fák is elrejtve. */
+    @Volatile var clearing = 0.0
     /** Hamis futás közben: ilyenkor a játék saját kamerája látszik. */
     @Volatile var free = true
 }
@@ -33,6 +35,8 @@ interface LiveSession {
     fun setTimeOfDay(v: Float)
     fun targets(): List<GameTarget>
     fun focus(t: GameTarget)
+    /** Egy fafajta bemutatása tiszta terepen (a kiinduló hely körül); háttérszálon hívandó. */
+    fun findTree(species: Int): GameTarget?
     fun startRun()
     fun stopRun()
     fun touch(v: Double)
