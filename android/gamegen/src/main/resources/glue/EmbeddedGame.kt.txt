@@ -295,14 +295,18 @@ private class Session(ctx: Context, private val cam: StudioCamera) : LiveSession
             what == "orbs" || what.startsWith("orb:") -> {
                 val types = if (what == "orbs") PowerUpType.entries.toList() else PowerUpType.entries.filter { it.name == what.removePrefix("orb:") }
                 if (types.isEmpty()) return null
-                StudioHook.forced = StudioHook.forced - "follow"
+                // a Gömbök között a Követés mód piros gömbje is ott van (az utolsó helyen)
+                val withFollow = what == "orbs"
+                val n = types.size + if (withFollow) 1 else 0
+                StudioHook.forced = if (withFollow) StudioHook.forced + "follow" else StudioHook.forced - "follow"
                 engine.post {
                     engine.orbs.clear()
-                    // két sorban, eltolva (elöl kettő, mögöttük középen a többi): álló képernyőn is mind a képen van, egyik sem takarja a másikat
+                    // két sorban, eltolva (elöl kettő, mögöttük félig eltolva a többi): álló képernyőn is mind a képen van, egyik sem takarja a másikat
                     types.forEachIndexed { i, t ->
-                        val (ox, oz) = if (types.size == 1) 0.0 to 0.0 else orbSlot(i, types.size)
+                        val (ox, oz) = if (n == 1) 0.0 to 0.0 else orbSlot(i, n)
                         engine.orbs += Orb(PowerUp(bx + ox, bz + oz, t, "studio-$i"))
                     }
+                    if (withFollow) { val (ox, oz) = orbSlot(n - 1, n); s.fox = bx + ox; s.foz = bz + oz }
                 }
                 if (types.size == 1) GameTarget(what, "Gömb: ${ORB_LABELS[types[0].name] ?: types[0].name}", bx, gy, bz, 3.6, 0.12)
                 else GameTarget(what, "Gömbök", bx, gy, bz - 0.9, 7.5, 0.32)
@@ -377,10 +381,15 @@ private const val TAN_HALF_FOV = 0.7265
 /** A bemutató gömbjei ilyen messze a futó előtt (m). */
 private const val SHOW_DIST = 6.0
 
-/** A gömbök helye a bemutatóban: elöl egy sorban legfeljebb kettő (1,8 m-re), mögöttük 2,2 m-rel, félig eltolva a többi. */
+/**
+ * A gömbök helye a bemutatóban: két sor, 2 m-es közökkel; a hátsó sor 2,2 m-rel hátrébb és fél közzel jobbra tolva,
+ * így minden hátsó gömb két elülső között (vagy mellett) látszik.
+ */
 private fun orbSlot(i: Int, n: Int): Pair<Double, Double> {
-    val front = minOf(2, n)
-    return if (i < front) ((i - (front - 1) / 2.0) * 1.8) to 0.0
-    else { val back = n - front; val k = i - front; ((k - (back - 1) / 2.0) * 1.8) to -2.2 }
+    val front = (n + 1) / 2
+    val back = n - front
+    val shift = if (back == front) 0.5 else 0.0   // egyforma sorok: fél közzel elcsúsztatva; különbözőknél a rövidebb sor középen, a résekben
+    return if (i < front) (i * 2.0 - (front - 1) - shift) to 0.0
+    else ((i - front) * 2.0 - (back - 1) + shift) to -2.2
 }
 private val ORB_LABELS = mapOf("FREEZER" to "fagyasztó", "GHOST" to "szellem", "SHOCKWAVE" to "lökéshullám")
