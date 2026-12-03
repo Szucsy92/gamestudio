@@ -217,12 +217,9 @@ private class Session(ctx: Context, private val cam: StudioCamera) : LiveSession
             out += GameTarget("secret:${type.name}", RELIC_LABELS[type.name] ?: "Ereklye", it.x, groundHeight(it.x, it.z) + 1.5, it.z, 12.0, 0.3)
         }
         // a gömbök: menüben csak a stúdió bemutatójában vannak (a Gömbök célra koppintva), típusonként külön célként
-        val orbs = e.orbs.filter { it.taken == null }
-        if (orbs.isEmpty()) out += GameTarget("orbs", "Gömbök", s.x, groundHeight(s.x, s.z) + 1.2, s.z - SHOW_DIST, 7.0)
-        else {
-            if (orbs.size > 1) out += GameTarget("orbs", "Gömbök", orbs.map { it.p.x }.average(), groundHeight(s.x, s.z) + 1.2, orbs.map { it.p.z }.average(), 7.0)
-            for (t in PowerUpType.entries) out += GameTarget("orb:${t.name}", "Gömb: ${ORB_LABELS[t.name] ?: t.name.lowercase()}", s.x, groundHeight(s.x, s.z) + 1.2, s.z - SHOW_DIST, 3.2)
-        }
+        // (mindig mind: a gombok nem tűnnek el attól, hogy éppen a követő vagy egyetlen gömb látszik; a helyet a bemutató adja)
+        out += GameTarget("orbs", "Gömbök", s.x, groundHeight(s.x, s.z) + 1.2, s.z - SHOW_DIST, 9.0)
+        for (t in PowerUpType.entries) out += GameTarget("orb:${t.name}", "Gömb: ${ORB_LABELS[t.name] ?: t.name.lowercase()}", s.x, groundHeight(s.x, s.z) + 1.2, s.z - SHOW_DIST, 3.2)
         out += GameTarget("follow", "Követő gömb", s.x, groundHeight(s.x, s.z) + 1.2, s.z - SHOW_DIST, 4.0)
         holesAround(s.x, s.z, s.universe).minByOrNull { hypot(it.x - s.x, it.z - s.z) }?.let {
             out += GameTarget("hole", "Fekete lyuk", it.x, groundHeight(it.x, it.z) + 1.6, it.z, 24.0, 0.12)
@@ -264,7 +261,8 @@ private class Session(ctx: Context, private val cam: StudioCamera) : LiveSession
             t.id.startsWith("secret") -> 7.0
             else -> 5.0
         }
-        cam.yaw = clearYaw(t)
+        // a gömbök sorait szemből (a sorok előtt állva) – a takaró fákat úgyis elrejti; minden más: a legkevésbé takart irányból
+        cam.yaw = if (t.id == "orbs") 0.0 else clearYaw(t)
         if (t.id == "runner") return
         // a futó a cél mellé kerül (a világ körülötte épül fel), a cél a kamera előtt marad
         engine.post {
@@ -300,9 +298,14 @@ private class Session(ctx: Context, private val cam: StudioCamera) : LiveSession
                 StudioHook.forced = StudioHook.forced - "follow"
                 engine.post {
                     engine.orbs.clear()
-                    types.forEachIndexed { i, t -> engine.orbs += Orb(PowerUp(bx + (i - (types.size - 1) / 2.0) * 2.6, bz, t, "studio-$i")) }
+                    // két sorban, eltolva (elöl kettő, mögöttük középen a többi): álló képernyőn is mind a képen van, egyik sem takarja a másikat
+                    types.forEachIndexed { i, t ->
+                        val (ox, oz) = if (types.size == 1) 0.0 to 0.0 else orbSlot(i, types.size)
+                        engine.orbs += Orb(PowerUp(bx + ox, bz + oz, t, "studio-$i"))
+                    }
                 }
-                GameTarget(what, if (types.size == 1) "Gömb: ${ORB_LABELS[types[0].name] ?: types[0].name}" else "Gömbök", bx, gy, bz, if (types.size == 1) 3.6 else 8.0, 0.12)
+                if (types.size == 1) GameTarget(what, "Gömb: ${ORB_LABELS[types[0].name] ?: types[0].name}", bx, gy, bz, 3.6, 0.12)
+                else GameTarget(what, "Gömbök", bx, gy, bz - 0.9, 7.5, 0.32)
             }
             what == "follow" -> {
                 engine.post { engine.orbs.clear(); s.fox = bx; s.foz = bz }
@@ -373,4 +376,11 @@ private const val TAN_HALF_FOV = 0.7265
 
 /** A bemutató gömbjei ilyen messze a futó előtt (m). */
 private const val SHOW_DIST = 6.0
+
+/** A gömbök helye a bemutatóban: elöl egy sorban legfeljebb kettő (1,8 m-re), mögöttük 2,2 m-rel, félig eltolva a többi. */
+private fun orbSlot(i: Int, n: Int): Pair<Double, Double> {
+    val front = minOf(2, n)
+    return if (i < front) ((i - (front - 1) / 2.0) * 1.8) to 0.0
+    else { val back = n - front; val k = i - front; ((k - (back - 1) / 2.0) * 1.8) to -2.2 }
+}
 private val ORB_LABELS = mapOf("FREEZER" to "fagyasztó", "GHOST" to "szellem", "SHOCKWAVE" to "lökéshullám")
