@@ -8,6 +8,8 @@ class StudioCamera {
     @Volatile var tx = 0.0
     @Volatile var ty = 1.6
     @Volatile var tz = 0.0
+    /** Az elem a kép közepe fölé emelve (a félképernyő ennyiszerese): nyitott fióknál a látható, felső részre kerül. */
+    @Volatile var lift = 0.0
     /** Hamis futás közben: ilyenkor a játék saját kamerája látszik. */
     @Volatile var free = true
 }

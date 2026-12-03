@@ -48,10 +48,11 @@ saját renderelője fut (GameRenderer, Meshes, Shaders, PostFx, Simulation – p
   (a gamegen `StudioHook.force("sharp")` kapcsolót tesz az Effects és a PostFx kódjába). Futás közben (▶) a játék saját effektjei látszanak.
 - **Kamera**: egy célra (vagy egy elem megnyitásakor) a kamera úgy áll be, hogy az elem egészében látsszon (a fa a törzse
   magasságából, a napkapu felülről), és abból az irányból, ahonnan a legkevesebb fa takarja.
-- **Elemválasztás alulról**: az elemeket az alsó fiók *Elemek* listájából választod (a felső sávban nincs külön elem-sor); a kamera
-  rááll, és *Elem külön* bekapcsolva csak az az elem látszik. A kapu, napkapu, fekete lyuk és ereklye akkor is meglesz, ha messze
-  van: a stúdió a játék determinisztikus világában megkeresi a legközelebbit (Szabad módban), és odaviszi a futót és a kamerát. Elemváltáskor az előző elem (és a gömbök/követő bemutatója) eltűnik.
-  A rétegek a játék elemenkénti építőfüggvényeinél kapcsolódnak (a fénycsoportok közösek több elem között, ezért nem azoknál).
+- **Elemek fül** (beépített játéknál): a játék-nézet elemei – Erdő, Fa, Gömbök, Követő gömb, Kapu, Napkapu, Ereklye, Fekete lyuk.
+  Választáskor a kamera az elemre áll (a kapu, napkapu, fekete lyuk és ereklye akkor is meglesz, ha messze van: a stúdió a játék
+  determinisztikus világában megkeresi a legközelebbit, és odaviszi a futót); a fül újranyitásakor a kamera nem ugrik. Nyitott fióknál az
+  elem a kép látható, felső részére kerül. A gömböknél és az ereklyéknél változat választható; a Fánál a fa-szerkesztő (alak, lombozat).
+- **Kód fül**: minden szám a kód szerint (fájlok, szakaszok) és a keresés; itt a kamera nem mozdul.
 - **Kapcsolók**: a be/ki gombok mellett kis kapcsoló mutatja az állapotot (zöld, jobbra = bekapcsolva); a *Rétegek* sorban minden réteg
   egy ilyen kapcsoló (bekapcsolva = látszik).
 - **Bemutató a menüben**: a csak futás közben látható elemek is megnézhetők futás nélkül. A *Gömbök* cél (vagy az Elemek → gömbök)

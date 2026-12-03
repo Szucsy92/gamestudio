@@ -69,10 +69,12 @@ object StudioHook {
         if (!cam.free || e.sim.phase != Phase.MENU) return
         val c = e.camera
         val yaw = cam.yaw; val pitch = cam.pitch; val d = cam.dist
-        c.tx = cam.tx; c.ty = cam.ty; c.tz = cam.tz
+        // a kamera a cél körül kering; a nézés pontja a cél alá tolva, hogy a cél a kép felső részén látsszon (a fiók fölött)
+        val drop = d * cam.lift * TAN_HALF_FOV
         c.ex = cam.tx + d * cos(pitch) * sin(yaw)
         c.ey = cam.ty + d * sin(pitch)
         c.ez = cam.tz + d * cos(pitch) * cos(yaw)
+        c.tx = cam.tx; c.ty = cam.ty - drop * cos(pitch); c.tz = cam.tz
         c.rotX = 0.0; c.rotY = 0.0; c.rotZ = 0.0
     }
 }
@@ -269,6 +271,9 @@ private class Session(ctx: Context, private val cam: StudioCamera) : LiveSession
         scope.cancel()
     }
 }
+
+/** A játék látószögének (72°) fele tangense: a cél képbeli emeléséhez. */
+private const val TAN_HALF_FOV = 0.7265
 
 /** A bemutató gömbjei ilyen messze a futó előtt (m). */
 private const val SHOW_DIST = 6.0
