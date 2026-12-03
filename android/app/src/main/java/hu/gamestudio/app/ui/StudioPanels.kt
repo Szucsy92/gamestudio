@@ -380,6 +380,6 @@ internal fun SearchPanel(model: Model, catalog: List<GameElement>, edits: Map<St
 
 /** Az elemek változatai (a játék típusnevei): ezek külön-külön is megnézhetők. */
 internal val ELEMENT_VARIANTS: Map<String, List<Pair<String, String>>> = mapOf(
-    "orbs" to listOf("FREEZER" to "Fagyasztó", "GHOST" to "Szellem", "SHOCKWAVE" to "Lökéshullám"),
+    "orbs" to listOf("FREEZER" to "Fagyasztó", "GHOST" to "Szellem", "SHOCKWAVE" to "Lökéshullám", "BOOST" to "Gyorsító"),
     "relics" to listOf("SPIRAL" to "Spórás spirál", "RING" to "Tündérgyűrű"),
 )

@@ -309,7 +309,8 @@ private class Session(ctx: Context, private val cam: StudioCamera) : LiveSession
                     if (withFollow) { val (ox, oz) = orbSlot(n - 1, n); s.fox = bx + ox; s.foz = bz + oz }
                 }
                 if (types.size == 1) GameTarget(what, "Gömb: ${ORB_LABELS[types[0].name] ?: types[0].name}", bx, gy, bz, 3.6, 0.12)
-                else GameTarget(what, "Gömbök", bx, gy, bz - 0.9, 7.5, 0.32)
+                // öt gömb (négy fajta + a piros): két sor, a szélesebb sor is beférjen az álló képbe
+                else GameTarget(what, "Gömbök", bx, gy, bz - 1.1, if (n >= 5) 10.0 else 7.5, 0.32)
             }
             what == "follow" -> {
                 engine.post { engine.orbs.clear(); s.fox = bx; s.foz = bz }
@@ -392,4 +393,4 @@ private fun orbSlot(i: Int, n: Int): Pair<Double, Double> {
     return if (i < front) (i * 2.0 - (front - 1) - shift) to 0.0
     else ((i - front) * 2.0 - (back - 1) + shift) to -2.2
 }
-private val ORB_LABELS = mapOf("FREEZER" to "fagyasztó", "GHOST" to "szellem", "SHOCKWAVE" to "lökéshullám")
+private val ORB_LABELS = mapOf("FREEZER" to "fagyasztó", "GHOST" to "szellem", "SHOCKWAVE" to "lökéshullám", "BOOST" to "gyorsító")

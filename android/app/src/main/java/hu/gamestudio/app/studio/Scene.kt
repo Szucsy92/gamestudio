@@ -148,7 +148,7 @@ private fun ring(x: Double, y: Double, z: Double, rx: Double, radius: Double, ra
 private fun dim(c: FloatArray, k: Float) = floatArrayOf(c[0] * k, c[1] * k, c[2] * k)
 
 /** A `kind` elemhez tartozó jelenet (tree, orb, relic, gate, daygate, hole, lights, atmos, world). */
-/** `variant`: az elem egy változata (gömbtípus: FREEZER/GHOST/SHOCKWAVE, ereklye: SPIRAL/RING); null = mind. */
+/** `variant`: az elem egy változata (gömbtípus: FREEZER/GHOST/SHOCKWAVE/BOOST, ereklye: SPIRAL/RING); null = mind. */
 fun buildScene(kind: String, v: SceneValues, variant: String? = null): SceneSpec {
     // sötét, erdei hátterű jelenet: a nappali ködszín erősen sötétítve (a fények és a gömbök így élesen kiemelkednek)
     val fog = v.color("dayFog", 0x2f8f6e).let { floatArrayOf(it[0] * 0.26f, it[1] * 0.30f, it[2] * 0.27f) }
@@ -165,13 +165,13 @@ fun buildScene(kind: String, v: SceneValues, variant: String? = null): SceneSpec
             val haloSize = v.num("Visuals.OrbHalo", "SIZE", 3.08)
             val haloAlpha = v.num("Visuals.OrbHalo", "ALPHA", .6).toFloat()
             val haloH = v.num("Visuals.OrbHalo", "HEIGHT", 1.15)
-            val colors = listOf(v.color("freezer", 0x2b6cff), v.color("ghost", 0x2ee88a), v.color("shock", 0xb04dff))
+            val colors = listOf(v.color("freezer", 0x2b6cff), v.color("ghost", 0x2ee88a), v.color("shock", 0xb04dff), v.color("boost", 0xffe81a))
             // a játék: y = alap + sin(t · sebesség + i · lépés) · mérték, méret = alap + sin(t · sebesség + i) · mérték
             val bobS = v.cur("orb.bobS") ?: 0.0
             val bobA = v.cur("orb.bobA") ?: 0.0
             val pulS = v.cur("orb.pulseS") ?: 0.0
             val pulA = v.cur("orb.pulseA") ?: 0.0
-            val types = listOf("FREEZER", "GHOST", "SHOCKWAVE")
+            val types = listOf("FREEZER", "GHOST", "SHOCKWAVE", "BOOST")
             val shown = colors.indices.filter { variant == null || types[it] == variant }.ifEmpty { colors.indices.toList() }
             for ((slot, i) in shown.withIndex()) {
                 val c = colors[i]
