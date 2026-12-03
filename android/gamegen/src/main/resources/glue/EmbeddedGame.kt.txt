@@ -28,6 +28,8 @@ import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.sin
+import kotlin.math.min
+import kotlin.math.sqrt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -97,13 +99,16 @@ object StudioHook {
         for (tr in s.trees) {
             val toTarget = hypot(tr.x - tx, tr.z - tz)
             if (toTarget < 1.2) continue   // maga a cél-fa
-            val reach = 0.8 + 3.6 * tr.scale   // törzs és lomb
-            if (toTarget < clearing) { want += tr.id; continue }
-            if (hypot(tr.x - ex, tr.z - ez) < reach + 1.5) { want += tr.id; continue }
+            // a lomb valódi sugara (a játék lombkorona-lebenyei szerint): tölgy ~10, ősi fa ~11.5, fenyő ~5.5 × méret
+            val reach = 1.0 + tr.scale * when (speciesOf(tr.x, tr.z)) { 1 -> 5.5; 2 -> 11.5; else -> 10.0 }
+            if (toTarget < clearing + reach * 0.5) { want += tr.id; continue }
+            if (hypot(tr.x - ex, tr.z - ez) < reach + 2.0) { want += tr.id; continue }
             val u = ((tr.x - ex) * vx + (tr.z - ez) * vz) / len2
-            if (u < 0.0 || u > 1.0) continue
-            val dist = hypot(ex + vx * u - tr.x, ez + vz * u - tr.z)
-            if (dist < reach) want += tr.id
+            if (u < 0.0 || u > 1.15) continue
+            val uc = min(u, 1.0)
+            val dist = hypot(ex + vx * uc - tr.x, ez + vz * uc - tr.z)
+            // a kép széléig: a látószög is számít (álló képernyőn kb. ±20°), nem csak a középvonal
+            if (dist < reach + uc * sqrt(len2) * 0.38) want += tr.id
         }
         if (want == hidden) return
         for (id in hidden) if (id !in want) { s.cleared.remove(id); s.clearedAt.remove(id) }
@@ -166,7 +171,7 @@ private class Session(ctx: Context, private val cam: StudioCamera) : LiveSession
         for (sp in 0 until TREE_SPECIES.size) {
             val pick = s.trees.filter { speciesOf(it.x, it.z) == sp && hypot(it.x - s.x, it.z - s.z) < 70.0 }
                 .minByOrNull { t -> s.trees.count { o -> o !== t && hypot(o.x - t.x, o.z - t.z) < 7.0 } * 10.0 + hypot(t.x - s.x, t.z - s.z) * 0.05 }
-            if (pick != null) out += GameTarget("tree:$sp", TREE_SPECIES[sp], pick.x, groundHeight(pick.x, pick.z) + 8.5 * pick.scale, pick.z, 26.0 * max(0.8, pick.scale), 0.04)
+            if (pick != null) out += GameTarget("tree:$sp", TREE_SPECIES[sp], pick.x, groundHeight(pick.x, pick.z) + 10.0 * pick.scale * (if (sp == 2) 1.15 else 1.0), pick.z, 32.0 * max(0.8, pick.scale) * (if (sp == 2) 1.15 else 1.0), 0.06)
         }
         e.gates.minByOrNull { hypot(it.x - s.x, it.z - s.z) }?.let { out += GameTarget("gate", "Kapu", it.x, groundHeight(it.x, it.z) + 4.6, it.z, 15.0, 0.1) }
         e.dayGates.minByOrNull { hypot(it.x - s.x, it.z - s.z) }?.let { out += GameTarget("daygate", "Napkapu", it.x, groundHeight(it.x, it.z) + 0.5, it.z, 15.0, 0.62) }
@@ -207,7 +212,9 @@ private class Session(ctx: Context, private val cam: StudioCamera) : LiveSession
         val pick = trees.filter { speciesOf(it.x, it.z) == species && hypot(it.x - homeX, it.z - homeZ) in 6.0..45.0 }
             .minByOrNull { t -> trees.count { o -> o !== t && hypot(o.x - t.x, o.z - t.z) < 7.0 } * 10.0 + hypot(t.x - homeX, t.z - homeZ) * 0.05 }
             ?: return null
-        return GameTarget("tree:$species", TREE_SPECIES.getOrElse(species) { "Fa" }, pick.x, groundHeight(pick.x, pick.z) + 8.5 * pick.scale, pick.z, 26.0 * max(0.8, pick.scale), 0.04)
+        // az egész fa a képen: törzs, gyökér és a teljes lomb (az ősi fa lombja ~20 m-es × méret)
+        val tall = if (species == 2) 1.15 else 1.0
+        return GameTarget("tree:$species", TREE_SPECIES.getOrElse(species) { "Fa" }, pick.x, groundHeight(pick.x, pick.z) + 10.0 * pick.scale * tall, pick.z, 32.0 * max(0.8, pick.scale) * tall, 0.06)
     }
 
     override fun focus(t: GameTarget) {
@@ -215,7 +222,7 @@ private class Session(ctx: Context, private val cam: StudioCamera) : LiveSession
         // minden elemnél takarás nélkül (az egész erdő áttekintésénél nem); az elem körül tisztás
         cam.unblock = t.id != "runner"
         cam.clearing = when {
-            t.id.startsWith("tree") -> 9.0
+            t.id.startsWith("tree") -> 4.0 + 20.0 * (t.radius / 32.0)   // a többi fa lombja se érjen bele a kiválasztottéba
             t.id == "hole" -> 12.0
             t.id == "gate" || t.id == "daygate" -> 8.0
             t.id.startsWith("secret") -> 7.0

@@ -27,6 +27,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -104,13 +105,14 @@ internal fun ElementPanel(model: Model, el: GameElement, edits: Map<String, Doub
         return
     }
     // Elsőre az első csoport nyitva (a Fák és a Kód elemnél nem: ott sok a csoport).
-    var open by remember(el.id) { mutableStateOf<Set<String>>(setOfNotNull(el.groups.firstOrNull()?.id)) }
+    var open by remember(el.id) { mutableStateOf(PanelMemory.opened[el.id] ?: setOfNotNull(el.groups.firstOrNull()?.id)) }
+    LaunchedEffect(el.id, open) { PanelMemory.opened[el.id] = open }
     val items = remember(el.id, open, edits, model) {
         val out = ArrayList<Item>()
         flatten(model, edits, el.groups, open, 0, out)
         out
     }
-    LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp)) {
+    LazyColumn(Modifier.fillMaxWidth(), state = PanelMemory.list("el:${el.id}"), contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp)) {
         item(key = "title") { Text(el.label, color = Palette.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(bottom = 4.dp)) }
         if (el.groups.isEmpty()) {
             item(key = "empty") {

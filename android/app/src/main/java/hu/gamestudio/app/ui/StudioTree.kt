@@ -24,6 +24,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -86,9 +87,10 @@ internal fun TreePanel(model: Model, store: StudioStore, extraGroups: List<Group
     val shape by store.shape.collectAsState()
     val busy by store.busy.collectAsState()
     val crown by store.crownStats.collectAsState()
-    var open by remember { mutableStateOf(setOf<String>()) }
-    var openExtra by remember { mutableStateOf(setOf<String>()) }
-    var openCrown by remember { mutableStateOf(setOf<String>()) }
+    var open by remember { mutableStateOf(PanelMemory.opened["tree"] ?: setOf()) }
+    var openExtra by remember { mutableStateOf(PanelMemory.opened["tree.extra"] ?: setOf()) }
+    var openCrown by remember { mutableStateOf(PanelMemory.opened["tree.crown"] ?: setOf()) }
+    LaunchedEffect(open, openExtra, openCrown) { PanelMemory.opened["tree"] = open; PanelMemory.opened["tree.extra"] = openExtra; PanelMemory.opened["tree.crown"] = openCrown }
     val showCrown by store.showCrown.collectAsState()
     val crownCtl = remember(model, edits) { crownControls(model, edits) }
     val p = species[active]
@@ -96,7 +98,7 @@ internal fun TreePanel(model: Model, store: StudioStore, extraGroups: List<Group
 
     if (!tree.found) {
         // fa-szakasz (TREE_* tömbök) nélkül is hangolható a lombozat, ha a repóban megvan a kódja
-        LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp)) {
+        LazyColumn(Modifier.fillMaxWidth(), state = PanelMemory.list("tree.nf"), contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp)) {
             item(key = "head") {
                 Column {
                     Text("Fák", color = Palette.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
@@ -139,7 +141,7 @@ internal fun TreePanel(model: Model, store: StudioStore, extraGroups: List<Group
         flatten(model, edits, extraGroups, openExtra, 0, out)
         out
     }
-    LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp)) {
+    LazyColumn(Modifier.fillMaxWidth(), state = PanelMemory.list("tree"), contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp)) {
         item(key = "head") {
             Column {
                 Text("Fák", color = Palette.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)

@@ -464,7 +464,8 @@ private fun Workbench(
                     Box(Modifier.width(36.dp).height(4.dp).clip(RoundedCornerShape(50)).background(Palette.border))
                 }
                 if (onDisplay || onCode) {
-                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    // a gombsor görgetése megmarad a fiók becsukása után is
+                    Row(Modifier.fillMaxWidth().horizontalScroll(PanelMemory.row(if (onDisplay) "display" else "code")).padding(horizontal = 10.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         if (onDisplay && liveTargets.isNotEmpty()) {
                             // a játék-nézet céljai (korábban a felső gombsor): a kamera rájuk áll, alattuk az elem számai
                             liveTargets.forEach { t -> DockChip(t.label, selected = t.id == targetId, onClick = { onPick(t) }) }
@@ -493,7 +494,7 @@ private fun Workbench(
                 }
             }
         }
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.fillMaxWidth().horizontalScroll(PanelMemory.row("dock")).padding(horizontal = 10.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             DockChip("Repó", selected = open == "repo", onClick = { onSelect("repo") })
             if (display.isNotEmpty()) DockChip("Elemek", selected = onDisplay, onClick = { onSelect("el:$lastDisplay") })
             if (catalog != null) DockChip("Kód", selected = onCode, onClick = { onSelect(lastCode) })
