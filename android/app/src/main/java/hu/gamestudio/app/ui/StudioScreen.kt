@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
@@ -117,7 +118,11 @@ fun StudioScreen(graph: AppGraph) {
     val openElement = open?.takeIf { it.startsWith("el:") }?.removePrefix("el:")
     val variant by store.variant.collectAsState()
     // másik elem megnyitásakor a változat-választás újraindul (mind)
-    LaunchedEffect(openElement) { store.variant.value = null }
+    LaunchedEffect(openElement) {
+        store.variant.value = null
+        // az előző elem bemutatója (a futó elé tett gömbök, a követő gömb) nem marad a képen
+        if (openElement != "orbs" && openElement != "follow") session?.clearShowcase()
+    }
     val visibleLayers: Set<String>? = when (layerMode) {
         "element" -> openElement?.let { id ->
             EmbeddedGame.layers.filter { id in it.elements }.map { it.id }
@@ -255,12 +260,11 @@ fun StudioScreen(graph: AppGraph) {
                 if (EmbeddedGame.available && !embeddedOn && busy == null) DockChip("▶ Játék-nézet", selected = true, onClick = { store.openEmbedded(carry = edits, from = model) })
                 if (model != null) {
                     // a beépített játéknál az elem külön is a játék renderelőjével látszik (a többi réteg rejtve), nem a saját előnézettel
-                    if (EmbeddedGame.available && embeddedOn && shaderProg == null) DockChip(
-                        if (layerMode == "element") "Elem külön" else "Teljes játék",
-                        selected = layerMode == "element",
+                    if (EmbeddedGame.available && embeddedOn && shaderProg == null) ToggleChip(
+                        "Elem külön", on = layerMode == "element",
                         onClick = { layerMode = if (layerMode == "element") "all" else "element"; customLayers = emptySet() },
                     )
-                    if (shaderProg == null && !liveOn) DockChip(if (realShaders) "Shader ✓" else "Egyszerű", selected = realShaders, onClick = { realShaders = !realShaders })
+                    if (shaderProg == null && !liveOn) ToggleChip("Valódi shader", on = realShaders, onClick = { realShaders = !realShaders })
                     DockChip("⟲", selected = false, onClick = {
                         resetKey++
                         if (liveHere && !s!!.running) targets.firstOrNull { it.id == targetId }?.let { t -> s.focus(t) }
@@ -274,27 +278,8 @@ fun StudioScreen(graph: AppGraph) {
                     val modes = EmbeddedGame.modes
                     if (modes.isNotEmpty()) DockChip(MODE_LABELS[gameMode] ?: gameMode, selected = false, onClick = { gameMode = modes[(modes.indexOf(gameMode) + 1) % modes.size]; s!!.setMode(gameMode) })
                     if (EmbeddedGame.layers.isNotEmpty()) {
-                        val label = when {
-                            visibleLayers == null -> "Minden"
-                            layerMode == "element" -> "Elem"
-                            visibleLayers.size == 1 -> EmbeddedGame.layers.firstOrNull { it.id in visibleLayers }?.label ?: "1 réteg"
-                            else -> "${visibleLayers.size} réteg"
-                        }
-                        DockChip("◐ $label ${if (layersOpen) "▴" else "▾"}", selected = visibleLayers != null, onClick = { layersOpen = !layersOpen })
+                        DockChip("Rétegek ${if (layersOpen) "▴" else "▾"}", selected = layersOpen, onClick = { layersOpen = !layersOpen })
                     }
-                }
-            }
-            if (liveHere && !running && targets.isNotEmpty()) {
-                Row(
-                    Modifier.fillMaxWidth().padding(top = 6.dp).horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("Ugrás:", color = Palette.muted, fontSize = 11.sp)
-                    for (t in targets) DockChip(t.label, selected = t.id == targetId, onClick = {
-                        targetId = t.id
-                        val shown = if (t.id == "orbs" || t.id == "follow" || t.id.startsWith("orb:")) s!!.showcase(t.id) else null
-                        s!!.focus(shown ?: t)
-                    })
                 }
             }
             // A rétegek: egy elem (vagy több) külön megnézése; a többi rejtve.
@@ -306,9 +291,11 @@ fun StudioScreen(graph: AppGraph) {
                     DockChip("Minden", selected = layerMode == "all", onClick = { layerMode = "all"; customLayers = emptySet() })
                     DockChip("Megnyitott elem", selected = layerMode == "element", onClick = { layerMode = "element" })
                     for (l in EmbeddedGame.layers.distinctBy { it.id }) {
-                        val on = layerMode == "custom" && l.id in customLayers
-                        DockChip(l.label, selected = on, onClick = {
-                            val next = if (layerMode == "custom") (if (l.id in customLayers) customLayers - l.id else customLayers + l.id) else setOf(l.id)
+                        val on = visibleLayers == null || l.id in visibleLayers
+                        ToggleChip(l.label, on = on, onClick = {
+                            // a mostani láthatóból indul: koppintás = ki/be (minden látszik → csak ez az egy ki)
+                            val now = visibleLayers ?: EmbeddedGame.layers.map { it.id }.toSet()
+                            val next = if (l.id in now) now - l.id else now + l.id
                             customLayers = next
                             layerMode = if (next.isEmpty()) "all" else "custom"
                         })
@@ -328,6 +315,23 @@ fun StudioScreen(graph: AppGraph) {
         if (release != null && !dismissed) {
             UpdateDialog(release, status, percent, onLater = { graph.dismissUpdate() }, onDownload = { graph.startUpdate() })
         }
+    }
+}
+
+/** Be/ki kapcsoló gomb: a felirat mellett egy kis kapcsoló mutatja az állapotot (zöld, jobbra = bekapcsolva). */
+@Composable
+internal fun ToggleChip(text: String, on: Boolean, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(50)
+    Row(
+        Modifier.heightIn(min = 36.dp).clip(shape).background(Palette.panel.copy(alpha = 0.72f)).border(1.dp, if (on) Palette.accent else Palette.border, shape)
+            .clickable(onClick = onClick).padding(start = 13.dp, end = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(text, color = Palette.text, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+        Box(
+            Modifier.padding(start = 8.dp).width(30.dp).height(18.dp).clip(shape).background(if (on) Palette.accent else Palette.border),
+            contentAlignment = if (on) Alignment.CenterEnd else Alignment.CenterStart,
+        ) { Box(Modifier.padding(2.dp).size(14.dp).clip(shape).background(if (on) Palette.bg else Palette.muted)) }
     }
 }
 

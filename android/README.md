@@ -48,6 +48,11 @@ saját renderelője fut (GameRenderer, Meshes, Shaders, PostFx, Simulation – p
   (a gamegen `StudioHook.force("sharp")` kapcsolót tesz az Effects és a PostFx kódjába). Futás közben (▶) a játék saját effektjei látszanak.
 - **Kamera**: egy célra (vagy egy elem megnyitásakor) a kamera úgy áll be, hogy az elem egészében látsszon (a fa a törzse
   magasságából, a napkapu felülről), és abból az irányból, ahonnan a legkevesebb fa takarja.
+- **Elemválasztás alulról**: az elemeket az alsó fiók *Elemek* listájából választod (a felső sávban nincs külön elem-sor); a kamera
+  rááll, és *Elem külön* bekapcsolva csak az az elem látszik. Elemváltáskor az előző elem (és a gömbök/követő bemutatója) eltűnik.
+  A rétegek a játék elemenkénti építőfüggvényeinél kapcsolódnak (a fénycsoportok közösek több elem között, ezért nem azoknál).
+- **Kapcsolók**: a be/ki gombok mellett kis kapcsoló mutatja az állapotot (zöld, jobbra = bekapcsolva); a *Rétegek* sorban minden réteg
+  egy ilyen kapcsoló (bekapcsolva = látszik).
 - **Bemutató a menüben**: a csak futás közben látható elemek is megnézhetők futás nélkül. A *Gömbök* cél (vagy az Elemek → gömbök)
   mindhárom power-up gömböt a futó elé teszi, a *Gömb: …* célok egyenként; a *Követő gömb* a Követés mód piros gömbjét mutatja
   (a gamegen a `followOrbShown()` elejére egy `StudioHook.force("follow")` kapcsolót tesz).

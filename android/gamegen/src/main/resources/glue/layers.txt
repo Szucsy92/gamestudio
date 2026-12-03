@@ -1,12 +1,13 @@
 # A játék-nézet rétegei: ezekkel lehet az elemeket külön-külön megnézni (a többi réteg rejtve).
-# Formátum: azonosító | felirat | stúdió-elemek (a katalógus id-i, vesszővel) | fájl vége | fajta | minta [| visszatérési érték | kódbeli azonosító]
-#  (a kódbeli azonosító Kotlin-sablon is lehet, pl. relic:${sec.type.name}: ekkor a réteg egy típusra szűr)
-#  fajta: fun     – a megnevezett függvény (lokális is) elejére kerül a kapcsoló (rejtve: return)
+# Formátum: azonosító | felirat | stúdió-elemek (a katalógus id-i, vesszővel) | fájl vége | fajta | minta [| 7. mező | kódbeli azonosító]
+#  fajta: fun     – a megnevezett függvény (lokális is) elejére kerül a kapcsoló: rejtve return [7. mező: visszatérési érték]
+#                   (a kódbeli azonosító Kotlin-sablon is lehet, pl. relic:${sec.type.name}: ekkor a réteg egy típusra szűr)
 #         stmt    – minden sor elé, amely a mintát tartalmazza: if (látszik) <sor>
 #         force   – a minta (egy Boolean függvény fejléce, `=`-ig) után: StudioHook.force("id") || … (megjelenítés kikényszerítése)
 #         before  – a mintát tartalmazó sor elé a 7. mező kódja (azonos behúzással)
 #         replace – a minta minden előfordulása a 7. mezőre cserélve
-#         sprite  – a fénycsoport (Sprites) neve a GameRenderer spriteBatches tömbjében; a rajzoló ciklus a minta
+# A fények (sprite-ok) az elemenkénti építőfüggvényeiknél kapcsolódnak, mert a játék több elem fényét egy csoportba rajzolja
+# (pl. a fekete lyuk glóriája, a kapuk és az ereklyék ragyogása közös).
 ground|Talaj|atmos|/gl/GameRenderer.kt|fun|ground
 trees|Törzsek, ágak, gyökerek|trees,festive|/gl/GameRenderer.kt|stmt|BODY_KINDS.forEach { kind -> meshes[kind].draw(
 crowns|Lombozat|trees,festive|/gl/GameRenderer.kt|stmt|CROWN_KINDS.forEach { kind -> meshes[kind].draw(
@@ -14,21 +15,25 @@ crowns|Lombozat|trees,festive|/gl/GameRenderer.kt|stmt|CROWN_FAR_KINDS.forEach {
 shadows|Árnyékfoltok|trees|/gl/GameRenderer.kt|stmt|meshes[K_SHADOW].draw(
 orbs|Power-up gömbök|orbs,follow|/gl/GameRenderer.kt|fun|drawFlowOrbs
 orbs|Power-up gömbök|orbs,follow|/gl/GameRenderer.kt|stmt|for (o in e.orbs)
+orbs|Power-up gömbök|orbs,follow|/gl/GameRenderer.kt|fun|buildOrbHalos
 gates|Kapuk|gates|/gl/GameRenderer.kt|stmt|torusA.draw(gateBuf
+gates|Kapuk|gates|/gl/GameRenderer.kt|fun|buildGateGlow
+gates|Kapuk|gates|/gl/GameRenderer.kt|fun|gateScreen|null
 relics|Ereklyék|relics|/gl/GameRenderer.kt|fun|drawRelics
+relics|Ereklyék|relics|/gl/GameRenderer.kt|fun|buildRelicSprites
 relic:SPIRAL|Ereklye: spórás spirál|relics|/gl/GameRenderer.kt|fun|relicShown|false|relic:${sec.type.name}
 relic:RING|Ereklye: tündérgyűrű|relics|/gl/GameRenderer.kt|fun|relicShown|false|relic:${sec.type.name}
 daygates|Napkapuk|daygates|/gl/GameRenderer.kt|fun|drawDayGates
+daygates|Napkapuk|daygates|/gl/GameRenderer.kt|fun|buildDayGateGlow
 holes|Fekete lyukak|holes|/gl/GameRenderer.kt|fun|drawBlackHoles
-spores|Spórák|holes|/gl/GameRenderer.kt|fun|drawWarpSpores
-sprite:bForestLights|Fények a fákon|festive|/gl/GameRenderer.kt|sprite|for (b in spriteBatches) drawSprites(b)
-sprite:bSnowGlow|Fényfoltok a havon|festive|/gl/GameRenderer.kt|sprite|for (b in spriteBatches) drawSprites(b)
-sprite:bPollenCore|Pollen, hópelyhek|festive,atmos|/gl/GameRenderer.kt|sprite|for (b in spriteBatches) drawSprites(b)
-sprite:bPollenGlow|Pollen-ragyogás|relics,atmos|/gl/GameRenderer.kt|sprite|for (b in spriteBatches) drawSprites(b)
-sprite:bMist|Pára|atmos|/gl/GameRenderer.kt|sprite|for (b in spriteBatches) drawSprites(b)
-sprite:bOrbHalo|Gömb-glóriák|orbs,follow|/gl/GameRenderer.kt|sprite|for (b in spriteBatches) drawSprites(b)
-sprite:bHoleGlow|Ragyogások (lyuk, kapu, ereklye)|holes,gates,daygates,relics|/gl/GameRenderer.kt|sprite|for (b in spriteBatches) drawSprites(b)
-sprite:bWarpSpores|Warp-pöttyök|holes|/gl/GameRenderer.kt|sprite|for (b in spriteBatches) drawSprites(b)
+holes|Fekete lyukak|holes|/gl/GameRenderer.kt|fun|buildBlackHoleGlow
+holes|Fekete lyukak|holes|/gl/GameRenderer.kt|fun|holeScreen|null
+spores|Warp-spórák|holes|/gl/GameRenderer.kt|fun|drawWarpSpores
+lights|Fények a fákon|festive|/gl/GameRenderer.kt|fun|buildForestLights
+snow|Hó és fényfoltok|festive|/gl/GameRenderer.kt|fun|buildSnow
+xmas|Karácsonyi égők|festive|/gl/GameRenderer.kt|fun|buildXmasLights
+pollen|Pollen|atmos|/gl/GameRenderer.kt|fun|buildPollen
+mist|Pára|atmos|/gl/GameRenderer.kt|fun|buildMist
 follow|Követő gömb|follow|/sim/Simulation.kt|force|fun followOrbShown(s: Simulation): Boolean =
 # Éles kép a stúdióban: a menü elmosása/glitch-e és a mélységélesség ki, amíg a stúdió kamerája vezérel (futás közben a játék effektjei)
 sharp|-|-|/gl/Effects.kt|before|out.blur = blur; out.glitch = glitch;|if (hu.gamestudio.app.live.StudioHook.force("sharp")) { blur = 0.0; glitch = 0.0 }
