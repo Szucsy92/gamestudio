@@ -18,9 +18,9 @@ import com.woodlandweave.run.sim.GameMode
 import com.woodlandweave.run.sim.Phase
 import com.woodlandweave.run.sim.groundHeight
 import com.woodlandweave.run.sim.holesAround
+import com.woodlandweave.run.sim.secretsAround
 import com.woodlandweave.run.sim.gatesAround
 import com.woodlandweave.run.sim.dayGatesAround
-import com.woodlandweave.run.sim.secretsAround
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -69,12 +69,11 @@ object StudioHook {
         if (!cam.free || e.sim.phase != Phase.MENU) return
         val c = e.camera
         val yaw = cam.yaw; val pitch = cam.pitch; val d = cam.dist
-        // a kamera a cél körül kering; a nézés pontja a cél alá tolva, hogy a cél a kép felső részén látsszon (a fiók fölött)
-        val drop = d * cam.lift * TAN_HALF_FOV
+        // a kamera a cél körül kering; a nézés pontja a cél alá tolva, hogy nyitott fióknál a cél a kép felső, látható részén legyen
+        c.tx = cam.tx; c.ty = cam.ty - d * cam.lift * TAN_HALF_FOV * cos(pitch); c.tz = cam.tz
         c.ex = cam.tx + d * cos(pitch) * sin(yaw)
         c.ey = cam.ty + d * sin(pitch)
         c.ez = cam.tz + d * cos(pitch) * cos(yaw)
-        c.tx = cam.tx; c.ty = cam.ty - drop * cos(pitch); c.tz = cam.tz
         c.rotX = 0.0; c.rotY = 0.0; c.rotZ = 0.0
     }
 }
@@ -86,6 +85,10 @@ private class Session(ctx: Context, private val cam: StudioCamera) : LiveSession
     private val engine = GameEngine(scope, SettingsRepo(app), audio, Haptics(app), RunLog())
     private val glView = GameView(ctx, engine)
     private var settings = Settings(sound = false, haptics = false, touch = true, mode = GameMode.FREEROAM, mood = ForestMood.MANUAL, timeOfDay = 0f)
+
+    /** A futó kiinduló helye: a bemutatók (gömbök, követő) ide kerülnek, ha az előző elem (fekete lyuk, kapu) a közelben van. */
+    private var homeX = engine.sim.x
+    private var homeZ = engine.sim.z
 
     init {
         engine.applySettings(settings)
@@ -138,53 +141,6 @@ private class Session(ctx: Context, private val cam: StudioCamera) : LiveSession
         return out
     }
 
-    /**
-     * Egy elem megkeresése a játék világában, akkor is, ha nincs a futó közelében: a játék determinisztikus világából
-     * (gatesAround, dayGatesAround, secretsAround, holesAround) egyre táguló körökben, a legközelebbit. Ezek az elemek csak Szabad
-     * módban vannak a világban, ezért a keresés Szabad módra vált. A visszaadott célra a focus() odaviszi a futót és a kamerát.
-     */
-    override fun find(kind: String): GameTarget? {
-        val s = engine.sim
-        if (kind == "runner") return targets().firstOrNull { it.id == "runner" }
-        if (kind == "tree") return targets().firstOrNull { it.id == "tree" }
-        if (settings.mode != GameMode.FREEROAM) setMode(GameMode.FREEROAM.name)
-        val type = kind.substringAfter(':', "")
-        val base = kind.substringBefore(':')
-        var best: GameTarget? = null; var bestD = Double.MAX_VALUE
-        for (ring in 0..12) {
-            val r = ring * 160.0
-            val n = if (ring == 0) 1 else 8 + ring * 4
-            for (k in 0 until n) {
-                val a = k * PI * 2 / n
-                val px = s.x + r * sin(a); val pz = s.z + r * cos(a)
-                val found: List<Triple<Double, Double, String>> = when (base) {
-                    "gate" -> gatesAround(px, pz).map { Triple(it.x, it.z, "") }
-                    "daygate" -> dayGatesAround(px, pz).map { Triple(it.x, it.z, "") }
-                    "hole" -> holesAround(px, pz, s.universe).map { Triple(it.x, it.z, "") }
-                    "secret" -> secretsAround(px, pz).map { Triple(it.x, it.z, it.type.name) }
-                    else -> emptyList()
-                }
-                for ((x, z, ty) in found) {
-                    if (type.isNotEmpty() && ty != type) continue
-                    val d = hypot(x - s.x, z - s.z)
-                    if (d < bestD) { bestD = d; best = targetFor(base, x, z, ty) }
-                }
-            }
-            if (best != null) return best
-        }
-        return null
-    }
-
-    private fun targetFor(base: String, x: Double, z: Double, type: String): GameTarget {
-        val gy = groundHeight(x, z)
-        return when (base) {
-            "gate" -> GameTarget("gate", "Kapu", x, gy + 4.6, z, 15.0, 0.1)
-            "daygate" -> GameTarget("daygate", "Napkapu", x, gy + 0.5, z, 15.0, 0.62)
-            "hole" -> GameTarget("hole", "Fekete lyuk", x, gy + 1.6, z, 24.0, 0.12)
-            else -> GameTarget("secret:$type", "Ereklye (${type.lowercase()})", x, gy + 1.5, z, 12.0, 0.3)
-        }
-    }
-
     override fun focus(t: GameTarget) {
         cam.tx = t.x; cam.ty = t.y; cam.tz = t.z; cam.dist = t.radius; cam.pitch = t.pitch
         cam.yaw = clearYaw(t)
@@ -205,7 +161,16 @@ private class Session(ctx: Context, private val cam: StudioCamera) : LiveSession
     override fun showcase(what: String): GameTarget? {
         val s = engine.sim
         if (s.phase != Phase.MENU) return null
-        val bx = s.x; val bz = s.z - SHOW_DIST
+        // Ha a futó egy fekete lyuk, kapu, napkapu vagy ereklye mellett áll (az előző választás odavitte), a bemutató a kiinduló helyre kerül,
+        // hogy a gömbök mellett ne maradjon ott az előző elem (Elem külön nélkül sem).
+        val busy = holesAround(s.x, s.z, s.universe).any { hypot(it.x - s.x, it.z - s.z) < 70.0 } ||
+            gatesAround(s.x, s.z).any { hypot(it.x - s.x, it.z - s.z) < 45.0 } ||
+            dayGatesAround(s.x, s.z).any { hypot(it.x - s.x, it.z - s.z) < 45.0 } ||
+            secretsAround(s.x, s.z).any { hypot(it.x - s.x, it.z - s.z) < 35.0 }
+        val rx = if (busy) homeX else s.x
+        val rz = if (busy) homeZ else s.z
+        if (busy) engine.post { s.x = rx; s.z = rz; s.cell = "" }
+        val bx = rx; val bz = rz - SHOW_DIST
         val gy = groundHeight(bx, bz) + 1.2
         return when {
             what == "orbs" || what.startsWith("orb:") -> {

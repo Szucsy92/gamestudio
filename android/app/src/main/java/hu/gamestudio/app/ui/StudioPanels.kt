@@ -88,8 +88,9 @@ internal fun flatten(model: Model, edits: Map<String, Double>, groups: List<Grou
 }
 
 @Composable
-internal fun ElementPanel(model: Model, el: GameElement, edits: Map<String, Double>, store: StudioStore) {
-    val variants = ELEMENT_VARIANTS[el.id]
+internal fun ElementPanel(model: Model, el: GameElement, edits: Map<String, Double>, store: StudioStore, showVariants: Boolean = true) {
+    // a játék-nézetben a változatokat (gömbtípus, ereklyefajta) az Elemek fül célgombjai választják
+    val variants = ELEMENT_VARIANTS[el.id]?.takeIf { showVariants }
     if (variants != null) {
         // az elem változatai külön-külön vagy mind (a 3D nézet csak a választottat mutatja)
         val variant by store.variant.collectAsState()

@@ -31,8 +31,6 @@ interface LiveSession {
     fun setTimeOfDay(v: Float)
     fun targets(): List<GameTarget>
     fun focus(t: GameTarget)
-    /** Egy elem (tree, gate, daygate, hole, secret vagy secret:<FAJTA>) megkeresése a világban, akkor is, ha messze van. */
-    fun find(kind: String): GameTarget?
     fun startRun()
     fun stopRun()
     fun touch(v: Double)
