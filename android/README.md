@@ -136,4 +136,6 @@ Ehhez a játéknak a `Gallery.fleePath`-ot tartalmazó változata kell (a repó 
 ## Hang
 A játék hangfájljainak (`audio/`) számai nem élők (`GAME_PLAIN`, alapból `/audio/`): a keverés mintánként fut, és egy élő szám mintánkénti kikeresése
 a hangsávot szaggatottá, recsegővé tette. Ezek átírása (pl. a Követő gömb zúgásának számai) újrafordítással érvényes.
-A Követő gömb körül a stúdió nem rejt el fákat (csak a kamera körüli és a rálátás útjában állókat).
+A gömbök körül a stúdió ugyanúgy rejt el fákat, mint a játék elem-nézője (galéria): egy kis tisztás (Gömb 4 m, Követő gömb 6,5 m, a Gömbök két sora
+6 m), és a kamera mellett, illetve a rálátás útjában állók – alacsony kameránál csak a törzs (és a fenyő alsó ágai) számít útban lévőnek, mert a széles
+lombok alá látunk; magasról (egy egész fa, az erdő) a teljes lomb.
