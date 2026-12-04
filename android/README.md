@@ -122,6 +122,7 @@ Ezt a kódot **nem fordítottam le** (nem volt Android SDK / Kotlin-fordító); 
 A web változat addig a referencia marad; ha a natív változat eléri a paritást, a `src/` törölhető.
 
 ## Követő gömb a stúdióban
-A helyén lebeg. Koppintásra szétcsúszik és összeáll, mint elkapáskor, a lencse rándul (a hangjával), és a kamerától elfelé elszalad a fák között
-kanyarogva, megáll, majd ugyanazon az úton visszajön a helyére (a játék elem-nézőjének útja: `Gallery.fleePath`, `Gallery.Flee`). Menekülés közben
-szól a zúgása (a kamera a fül; a zene néma). Ehhez a játéknak a `Gallery.fleePath`-ot tartalmazó változata kell (a repó `game/` mappájában ez van).
+A helyén lebeg. Koppintásra szétcsúszik és összeáll, mint elkapáskor, a lencse rándul (a hangjával), és a kamerától elfelé egy látható fához szalad,
+gyorsan, közel a kéreghez megkerüli, és visszajön a helyére (a játék elem-nézőjének útja: `Gallery.fleePath`, `Gallery.Flee`). Közben szól a zúgása.
+A stúdió hangsávja előtérben végig nyitva van, néma zenével: így a rövid hangok nem egy alvó hangkimenetet ébresztenek (ez pattogott).
+Ehhez a játéknak a `Gallery.fleePath`-ot tartalmazó változata kell (a repó `game/` mappájában ez van).

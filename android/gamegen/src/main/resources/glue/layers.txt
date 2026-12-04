@@ -49,6 +49,6 @@ fog|-|-|/gl/GameRenderer.kt|replace|if (dist > reach) continue|if (dist > reach 
 cues|-|-|/audio/ForestAudio.kt|replace|cueThread.execute { if (canPlay()) playPcm(|cueThread.execute { if (hu.gamestudio.app.live.StudioHook.cueOk(canPlay())) playPcm(
 pickup|-|-|/GameEngine.kt|replace|private fun onPowerUp(type: PowerUpType)|fun onPowerUp(type: PowerUpType)
 # A Követő gömb zúgása a stúdióban is szól (a zene nem): a hangsáv nyitva marad, amíg a gömb a ligetben kering, a zene hangereje 0
-drone|-|-|/audio/ForestAudio.kt|replace|                    if (!canPlay()) {|                    if (!hu.gamestudio.app.live.StudioHook.loopOk(canPlay())) {
+drone|-|-|/audio/ForestAudio.kt|replace|                    if (!canPlay()) {|                    if (!hu.gamestudio.app.live.StudioHook.loopOk(canPlay(), foreground)) {
 drone|-|-|/audio/ForestAudio.kt|replace|val targetGain = if (running)|val targetGain = hu.gamestudio.app.live.StudioHook.musicMul(enabled) * if (running)
 drone|-|-|/audio/ForestAudio.kt|replace|(if (running) orbLevel else|(if (hu.gamestudio.app.live.StudioHook.droneRun(running)) orbLevel else

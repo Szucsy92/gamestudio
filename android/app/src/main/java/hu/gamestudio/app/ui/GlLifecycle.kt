@@ -21,13 +21,13 @@ internal fun rememberGlHolder(): GlHolder = remember { GlHolder() }
  */
 @Suppress("DEPRECATION")
 @Composable
-internal fun GlLifecycle(holder: GlHolder) {
+internal fun GlLifecycle(holder: GlHolder, onActive: (Boolean) -> Unit = {}) {
     val lifecycle = androidx.compose.ui.platform.LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle, holder) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_PAUSE -> holder.view?.onPause()
-                Lifecycle.Event.ON_RESUME -> holder.view?.onResume()
+                Lifecycle.Event.ON_PAUSE -> { holder.view?.onPause(); onActive(false) }
+                Lifecycle.Event.ON_RESUME -> { holder.view?.onResume(); onActive(true) }
                 else -> Unit
             }
         }

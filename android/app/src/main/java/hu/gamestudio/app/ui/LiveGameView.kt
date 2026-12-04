@@ -42,7 +42,7 @@ fun LiveGameView(rebuildKey: Int, cam: StudioCamera, onSession: (LiveSession?) -
             onDispose { runCatching { session?.release() }; onSession(null) }
         }
         val gl = rememberGlHolder()
-        GlLifecycle(gl)
+        GlLifecycle(gl) { active -> runCatching { session?.foreground(active) } }   // háttérben a hang is áll
         val slop = LocalViewConfiguration.current.touchSlop
         Box(modifier) {
             if (session != null) {

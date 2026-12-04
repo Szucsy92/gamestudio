@@ -74,7 +74,11 @@ object StudioHook {
 
     /** A Követő gömb zúgása: amíg a gömb a ligetben kering, a hangsáv nyitva (a zene hangereje közben 0, lásd [musicMul]). */
     @Volatile @JvmField var droneOn = false
-    @JvmStatic fun loopOk(canPlay: Boolean): Boolean = canPlay || droneOn
+    /**
+     * A hangsáv a stúdióban végig nyitva (néma zenével), amíg az app előtérben van: így a rövid hangok (felvétel, lökéshullám-gyűrűk, lencse) nem
+     * egy alvó hangkimenetet ébresztenek fel egyenként – ez pattogott, csattogott –, és a Követő gömb zúgása is ezen szól.
+     */
+    @JvmStatic fun loopOk(canPlay: Boolean, foreground: Boolean): Boolean = canPlay || (foreground && camera != null)
     @JvmStatic fun droneRun(running: Boolean): Boolean = running || droneOn
     @JvmStatic fun musicMul(enabled: Boolean): Float = if (enabled || camera == null) 1f else 0f
     @Volatile var audio: ForestAudio? = null
@@ -117,7 +121,7 @@ object StudioHook {
 
     /**
      * A Követő gömb menekülése, mint a játék elem-nézőjében: amíg szétcsúszik és összeáll, a helyén marad; utána a lencse rándul (a hangjával),
-     * és a kamerától elfelé elszalad a fák között kanyarogva (Gallery.fleePath), megáll, majd ugyanazon az úton visszajön a helyére. Közben szól a zúgása.
+     * és a kamerától elfelé egy fához szalad, gyorsan megkerüli, és visszajön a helyére (Gallery.fleePath). Közben szól a zúgása.
      */
     private fun stepFlee(e: GameEngine, f: Run) {
         val s = e.sim
@@ -419,6 +423,7 @@ private class Session(ctx: Context, private val cam: StudioCamera) : LiveSession
     }
     override fun stopRun() { engine.exitToMenu(); cam.free = true; StudioHook.forced = StudioHook.forced + "sharp" }
     override fun touch(v: Double) { engine.touch = v.coerceIn(-1.0, 1.0) }
+    override fun foreground(on: Boolean) { if (on) audio.onForeground() else audio.onBackground() }
 
     /**
      * Easter egg: koppintás a játék-nézetben. Power-up gömbre: a felvétel hatása, mint a játékban (hang, keret, 5 s, aztán az elmúlás a hangjával);
@@ -459,7 +464,8 @@ private class Session(ctx: Context, private val cam: StudioCamera) : LiveSession
             engine.post {
                 if (StudioHook.flee != null) return@post
                 s.foCaughtT = 0.0
-                val path = com.woodlandweave.run.gallery.Gallery.fleePath(s.trees, s.fox, s.foz, fx, fz)
+                // csak a látható fák közül (az elrejtetteket nem kerüli meg)
+                val path = com.woodlandweave.run.gallery.Gallery.fleePath(s.trees.filter { it.id !in s.cleared }, s.fox, s.foz, fx, fz)
                 StudioHook.flee = StudioHook.Run(path, s.elapsed)
             }
             return true
