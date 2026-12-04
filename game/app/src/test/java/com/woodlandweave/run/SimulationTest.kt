@@ -1,0 +1,623 @@
+package com.woodlandweave.run
+
+import com.woodlandweave.run.sim.*
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import kotlin.math.PI
+import kotlin.math.hypot
+
+/** Pins the deterministic world math (hash, terrain, forest layout, secrets, gates, holes) and the run rules. */
+class SimulationTest {
+    private val eps = 1e-9
+
+    @Test fun hashIsDeterministic() {
+        assertEquals(0.0, hash(0, 0, 0), eps)
+        assertEquals(0.3958342600138472, hash(1, 2, 3), eps)
+        assertEquals(0.7275680230761804, hash(-5, 17, 9), eps)
+        assertEquals(0.8135099971698387, hash(123, -456, 300), eps)
+        assertEquals(0.485344967452191, hash(40, -40, 700), eps)
+    }
+
+    @Test fun groundHeightIsStable() {
+        assertEquals(0.0, groundHeight(0.0, 0.0), eps)
+        assertEquals(0.10655377335063092, groundHeight(10.5, -3.2), 1e-12)
+        assertEquals(0.16369486513153678, groundHeight(-47.3, 88.1), 1e-12)
+    }
+
+    @Test fun forestLayoutIsStable() {
+        val t = treesAround(0, 0, 0.57)
+        assertEquals(426, t.size)
+        assertEquals("-13:-13", t.first().id)
+        assertEquals(-76.54528863787309, t.first().x, 1e-9)
+        assertEquals(0.9151145050220924, t.first().scale, 1e-12)
+        assertEquals("13:12", t.last().id)
+    }
+
+    /** The tree store hands out exactly the forest the plain formula gives, and the very same trees the second time (no garbage per cell border). */
+    @Test fun treeStoreMatchesTheFormulaAndReusesTrees() {
+        for ((cx, cz, keep) in listOf(Triple(0, 0, 0.57), Triple(-7, 31, 0.75), Triple(1000, -2000, 0.66))) {
+            val got = treesAround(cx, cz, keep)
+            val want = ArrayList<Tree>()
+            for (i in -RADIUS..RADIUS) for (j in -RADIUS..RADIUS) {
+                val gx = cx + i; val gz = cz + j
+                if (hash(gx, gz) > keep) continue
+                val x = gx * CELL + hash(gx, gz, 1) * CELL
+                val z = gz * CELL + hash(gx, gz, 2) * CELL
+                if (x * x + z * z < 12 * 12) continue
+                want += Tree(x, z, 0.75 + hash(gx, gz, 3) * 0.9, "$gx:$gz")
+            }
+            assertEquals(want.size, got.size)
+            for (k in want.indices) {
+                assertEquals(want[k].id, got[k].id)
+                assertEquals(want[k].x, got[k].x, 0.0)
+                assertEquals(want[k].z, got[k].z, 0.0)
+                assertEquals(want[k].scale, got[k].scale, 0.0)
+            }
+            val again = treesAround(cx, cz, keep)
+            assertEquals(got.size, again.size)
+            for (k in got.indices) assertSame(got[k], again[k])
+        }
+        // the shadow ring (a wider window without its inner cells) is built from the same trees
+        val ring = treesAround(0, 0, 0.57, 22, skipInner = RADIUS)
+        val window = treesAround(0, 0, 0.57)
+        assertTrue(ring.none { r -> window.any { it === r } })
+        assertTrue(ring.isNotEmpty())
+    }
+
+    /** A near-tree list holds every tree within its reach of the asked-about point, in the forest's own order, wherever the point has got to. */
+    @Test fun nearTreesHoldEveryTreeWithinReachInForestOrder() {
+        val s = Simulation()
+        s.trees = treesAround(0, 0, 0.66)
+        val near = NearTrees(18.0, 4.0)
+        for (step in 0 until 400) {
+            val x = -50.0 + step * 0.25; val z = -40.0 + step * 0.2
+            val got = near.get(s, x, z)
+            val want = s.trees.filter { hypot(it.x - x, it.z - z) <= near.need }.map { it.id }
+            assertEquals(want, got.filter { hypot(it.x - x, it.z - z) <= near.need }.map { it.id })
+            assertTrue(got.size < s.trees.size)
+        }
+        s.trees = emptyList()   // a replaced forest invalidates the list at once
+        assertEquals(0, near.get(s, 0.0, 0.0).size)
+    }
+
+    @Test fun fullRunStaysSane() {
+        val s = Simulation()
+        beginRun(s)
+        s.trees = treesAround(0, 0, 0.57)
+        for (i in 0 until 600) stepSimulation(s, if (i % 200 < 100) 0.5 else -0.3, 1.0 / 60)
+        // A trunk hit slides the runner and keeps the heading, so the run is checked for sane behaviour rather than exact
+        // numbers: still running, finite, and roughly the distance a 10 s run covers.
+        assertEquals(Phase.RUNNING, s.phase)
+        assertTrue(s.hits >= 0)
+        assertTrue(s.x.isFinite() && s.z.isFinite() && s.heading.isFinite())
+        assertTrue(s.distance in 60.0..95.0)
+        assertTrue(s.stride > 0.0)
+        assertTrue(s.z < -50.0)   // it kept running forward (-z)
+    }
+
+    /** The Follow intro is played in the runner's frame: steering left, right or not at all, the orb passes him beside and ends up ahead. */
+    @Test fun followIntroOvertakesWhicheverWayTheRunnerTurns() {
+        for (steer in doubleArrayOf(-1.0, -0.4, 0.0, 0.4, 1.0)) {
+            val s = Simulation()
+            s.mode = GameMode.FOLLOW
+            beginRun(s)
+            var introSteps = 0
+            var besideSteps = 0
+            var closest = Double.MAX_VALUE
+            for (i in 0 until 900) {
+                stepSimulation(s, steer, 1.0 / 60)
+                if (s.phase != Phase.RUNNING) continue
+                if (!s.foIntro) break
+                introSteps++
+                val dx = s.fox - s.x; val dz = s.foz - s.z
+                val ahead = dx * -kotlin.math.sin(s.heading) + dz * -kotlin.math.cos(s.heading)
+                val lateral = dx * kotlin.math.cos(s.heading) + dz * -kotlin.math.sin(s.heading)
+                if (ahead in -2.0..2.0) { besideSteps++; closest = minOf(closest, kotlin.math.abs(lateral)) }
+            }
+            assertTrue(s.foKicked)
+            assertEquals(FOLLOW_INTRO_TIME, introSteps / 60.0, 0.1)                       // the whole overtaking lasts FOLLOW_INTRO_TIME
+            assertEquals(FOLLOW_BESIDE_TO - FOLLOW_BESIDE_FROM, besideSteps / 60.0, 0.1)  // and the orb is beside him for the slow part of it
+            assertTrue(closest > FOLLOW_PASS - 0.2)                                       // never through the runner
+            val dx = s.fox - s.x; val dz = s.foz - s.z
+            val ahead = dx * -kotlin.math.sin(s.heading) + dz * -kotlin.math.cos(s.heading)
+            assertEquals(FOLLOW_START, ahead, 0.7)                                        // in front of him, in the direction he now faces
+        }
+    }
+
+    /** The intro's sideways movement is smooth: in the open it never exceeds a few m/s, changes gently, and is nil at the hand-over (no kink as the orb joins him). */
+    @Test fun followIntroSidewaysMoveIsSmooth() {
+        for (seed in 0 until 6) {
+            val s = Simulation()
+            s.mode = GameMode.FOLLOW
+            beginRun(s)
+            s.trees = emptyList()
+            var prevLat = Double.NaN; var prevV = Double.NaN
+            var maxV = 0.0; var maxJump = 0.0; var lastV = 0.0
+            for (i in 0 until 900) {
+                stepSimulation(s, 0.0, 1.0 / 60)
+                if (s.phase != Phase.RUNNING) continue
+                if (!s.foIntro) break
+                val dx = s.fox - s.x; val dz = s.foz - s.z
+                val lat = dx * kotlin.math.cos(s.heading) + dz * -kotlin.math.sin(s.heading)
+                if (!prevLat.isNaN()) {
+                    val v = (lat - prevLat) * 60.0
+                    maxV = maxOf(maxV, kotlin.math.abs(v))
+                    if (!prevV.isNaN()) maxJump = maxOf(maxJump, kotlin.math.abs(v - prevV) * 60.0)   // m/s2
+                    prevV = v; lastV = v
+                }
+                prevLat = lat
+            }
+            assertTrue("sideways speed in the intro $maxV (seed $seed)", maxV < 4.5)
+            assertTrue("sideways acceleration in the intro $maxJump (seed $seed)", maxJump < 14.0)
+            assertTrue("sideways speed at the hand-over $lastV (seed $seed)", kotlin.math.abs(lastV) < 0.6)
+        }
+    }
+
+    /** The Follow orb never goes through a trunk: not in the intro, not on its route, not after a dart. */
+    @Test fun followOrbNeverEntersATrunk() {
+        for (steer in doubleArrayOf(-0.6, 0.0, 0.6)) {
+            repeat(4) {
+                val s = Simulation()
+                s.mode = GameMode.FOLLOW
+                beginRun(s)
+                s.trees = treesAround(0, 0, 0.57)
+                for (i in 0 until 480) {
+                    stepSimulation(s, steer, 1.0 / 60)
+                    if (s.phase != Phase.RUNNING) continue
+                    for (tree in s.trees) {
+                        if (s.cleared.contains(tree.id)) continue
+                        val ddx = s.fox - tree.x; val ddz = s.foz - tree.z
+                        if (ddx * ddx + ddz * ddz > 12.0) continue
+                        val (cx, cz) = tree.collisionRadii
+                        val e = kotlin.math.sqrt((ddx / (cx + FOLLOW_CLEAR)) * (ddx / (cx + FOLLOW_CLEAR)) + (ddz / (cz + FOLLOW_CLEAR)) * (ddz / (cz + FOLLOW_CLEAR)))
+                        assertTrue("orb inside trunk ${tree.id} (e=$e) at step $i", e >= 0.999)
+                    }
+                }
+            }
+        }
+    }
+
+    /** A Freezer orb slows the Follow orb with the runner, so that the gap holds; a Ghost orb is the runner's alone: the Follow orb stays out of trunks. */
+    @Test fun followOrbSlowsWithTheFreezerAndNeverGhosts() {
+        val s = Simulation()
+        s.mode = GameMode.FOLLOW
+        beginRun(s)
+        s.trees = treesAround(0, 0, 0.57)
+        for (i in 0 until 600) { stepSimulation(s, 0.0, 1.0 / 60); if (s.phase == Phase.RUNNING && !s.foIntro) break }
+        assertTrue(!s.foIntro)
+        for (i in 0 until 30) stepSimulation(s, 0.0, 1.0 / 60)
+        val gap0 = kotlin.math.hypot(s.fox - s.x, s.foz - s.z)
+        val fovBefore = s.fov
+        s.powerUp = PowerUpType.FREEZER; s.powerUpTime = 0.0
+        stepSimulation(s, 0.0, 1.0 / 60)
+        assertTrue(s.fov < fovBefore * 0.7)                                                  // at once, not eased over half a second
+        for (i in 0 until 119) stepSimulation(s, 0.0, 1.0 / 60)
+        assertTrue(s.fov < runnerPace(s) / FREEZER_SLOW * 0.85)                              // it has slowed with him (well under the unfrozen pace)
+        assertTrue(kotlin.math.hypot(s.fox - s.x, s.foz - s.z) < gap0 + 4.0)               // and the gap has not run away
+        s.powerUp = PowerUpType.GHOST; s.powerUpTime = 0.0
+        for (i in 0 until 180) {
+            stepSimulation(s, 0.0, 1.0 / 60)
+            for (tree in s.trees) {
+                if (s.cleared.contains(tree.id)) continue
+                val ddx = s.fox - tree.x; val ddz = s.foz - tree.z
+                if (ddx * ddx + ddz * ddz > 12.0) continue
+                val (cx, cz) = tree.collisionRadii
+                val e = kotlin.math.sqrt((ddx / (cx + FOLLOW_CLEAR)) * (ddx / (cx + FOLLOW_CLEAR)) + (ddz / (cz + FOLLOW_CLEAR)) * (ddz / (cz + FOLLOW_CLEAR)))
+                assertTrue("the orb went into trunk ${tree.id} while the runner had the Ghost orb", e >= 0.999)
+            }
+        }
+    }
+
+    @Test fun specialWorldsAreStable() {
+        val h = holesAround(300.0, 300.0, 0)[0]
+        assertEquals("h0:2", h.id)
+        assertEquals(175.44222553503752, h.x, 1e-9)
+        assertEquals(535.10270401605, h.z, 1e-9)
+
+        val sec = secretsAround(100.0, 100.0)[0]   // the relic lattice is much sparser now
+        assertEquals("s0:-1", sec.id)
+        assertEquals(SecretType.SPIRAL, sec.type)
+        assertEquals(64.19980142712589, sec.x, 1e-9)
+        assertEquals(-41.764927985324746, sec.z, 1e-9)
+
+        // The gate lattice is much sparser now: look for any gate in a wide area instead of one fixed cell.
+        val g = (-6..6).flatMap { i -> (-6..6).flatMap { j -> gatesAround(i * GATE_CELL + 1.0, j * GATE_CELL + 1.0) } }.first()
+        assertTrue(g.angle >= 0.0 && g.angle < PI)
+
+        assertEquals(1.3403078351030844, universeHue(1), 1e-12)
+        assertNull(placePowerUp(10.0, -20.0, 1, 150, 0.3))
+    }
+
+    @Test fun fifthTreeHitEndsTheRun() {
+        val s = Simulation()
+        beginRun(s)
+        s.phase = Phase.RUNNING
+        val tree = Tree(0.0, -2.0, 1.0, "t")
+        s.trees = listOf(tree)
+        fun hit() { s.x = 0.0; s.z = -2.0; s.cooldown = 0.0; s.lastTree = ""; collide(s, tree) }
+        repeat(4) { hit() }
+        assertEquals(Phase.RUNNING, s.phase)   // four hits are survived
+        hit()
+        assertEquals(Phase.FALLING, s.phase)   // the fifth ends the run
+    }
+
+    @Test fun powerUpsNeverSpawnAtRateZero() {
+        val s = Simulation()
+        beginRun(s)
+        s.phase = Phase.RUNNING
+        s.distance = 500.0
+        val before = Tuning.powerUps
+        try {
+            Tuning.powerUps = 0.0
+            assertTrue(!canSpawnPowerUp(s, 0.0, false))
+            Tuning.powerUps = 1.0
+            assertTrue(canSpawnPowerUp(s, 0.0, false))
+        } finally { Tuning.powerUps = before }
+    }
+
+    @Test fun dayGateDiveRunsOnceAndFlipsTheWorld() {
+        val s = Simulation()
+        beginRun(s)
+        s.mode = GameMode.FREEROAM
+        s.phase = Phase.RUNNING
+        val gate = DayGate(0.0, -3.0, "d")
+        s.x = 0.0; s.z = -3.0 + 2.0   // inside the trigger radius
+        assertTrue(enterDayGate(s, gate))
+        var guard = 0
+        while (s.dive >= 0 && guard++ < 200) stepSimulation(s, 0.0, 0.02)
+        assertEquals(-1.0, s.dive, 0.0)   // the fall is over
+        assertEquals(1, s.daySide)        // the world flipped exactly once
+        assertEquals(-3.0 - 2.0, s.z, 1e-6)   // came out at the opposite point of the ring
+    }
+
+    @Test fun pauseFreezesTimeAndExitReturnsToMenu() {
+        val s = Simulation()
+        beginRun(s)
+        stepSimulation(s, 0.0, 0.05); repeat(30) { stepSimulation(s, 0.0, 0.05) }
+        assertEquals(Phase.RUNNING, s.phase)
+        assertTrue(requestPause(s))
+        repeat(40) { stepSimulation(s, 0.0, 0.05) }
+        assertEquals(PauseState.PAUSED, s.pause)
+        val d = s.distance
+        stepSimulation(s, 0.0, 0.05)
+        assertEquals(d, s.distance, 0.0)
+        assertTrue(requestExit(s))
+        repeat(30) { stepSimulation(s, 0.0, 0.05) }
+        assertEquals(Phase.MENU, s.phase)
+    }
+
+    /**
+     * Normalised distance of the Follow orb from the hard edge it is held to now (the trunk's collision edge plus the berth in force: usually
+     * FOLLOW_CLEAR, less while an escape through a narrow place is under way): below 1 it is inside the trunk.
+     */
+    private fun orbHardE(s: Simulation, tree: Tree): Double {
+        val (cx, cz) = tree.collisionRadii
+        val ddx = s.fox - tree.x; val ddz = s.foz - tree.z
+        val ax = cx + s.foClear; val az = cz + s.foClear
+        return kotlin.math.sqrt((ddx / ax) * (ddx / ax) + (ddz / az) * (ddz / az))
+    }
+
+    /** Normalised distance of the Follow orb from a trunk's clearance ellipse: below 1 it is inside the trunk. */
+    private fun orbTrunkE(s: Simulation, tree: Tree): Double {
+        val (cx, cz) = tree.collisionRadii
+        val ddx = s.fox - tree.x; val ddz = s.foz - tree.z
+        return kotlin.math.sqrt((ddx / (cx + FOLLOW_CLEAR)) * (ddx / (cx + FOLLOW_CLEAR)) + (ddz / (cz + FOLLOW_CLEAR)) * (ddz / (cz + FOLLOW_CLEAR)))
+    }
+
+    /** A trunk dead ahead of the orb (nothing left to slide along): it goes round it, stays finite, and does not stay pinned to the bark. */
+    @Test fun followOrbGetsPastATrunkDeadAhead() {
+        val s = Simulation()
+        s.mode = GameMode.FOLLOW
+        beginRun(s)
+        val tree = Tree(0.0, -40.0, 1.0, "t")
+        s.foPlan = 0; s.foPhase = 0.0                            // beginRun picks a random route: pin it, or the test is flaky
+        s.trees = listOf(tree)
+        s.phase = Phase.RUNNING; s.foIntro = false
+        s.x = 10.0; s.z = -20.0; s.heading = 0.0                 // the runner passes well to the side of the trunk
+        s.fox = 0.0; s.foz = -34.0; s.foh = 0.0; s.fov = BASE_SPEED; s.foOmega = 0.0
+        s.foStuckT = 0.0; s.foPx = s.fox; s.foPz = s.foz
+        val x0 = s.fox; val z0 = s.foz
+        for (i in 0 until 360) {
+            stepSimulation(s, 0.0, 1.0 / 60)
+            if (s.phase != Phase.RUNNING) break
+            assertTrue(s.fox.isFinite() && s.foz.isFinite() && s.foh.isFinite() && s.fov.isFinite())
+            assertTrue("orb inside the trunk at step $i", orbTrunkE(s, tree) >= 0.999)
+        }
+        assertTrue(kotlin.math.hypot(s.fox - x0, s.foz - z0) > 8.0)   // it got somewhere
+    }
+
+    /** A trunk the shockwave has committed to but that is still drawn (clearedAt in the future) is still a trunk for the Follow orb. */
+    @Test fun followOrbRespectsATrunkUntilTheShockwaveHasRemovedIt() {
+        val s = Simulation()
+        s.mode = GameMode.FOLLOW
+        beginRun(s)
+        val tree = Tree(0.0, -30.0, 1.0, "t")
+        s.trees = listOf(tree)
+        s.phase = Phase.RUNNING; s.foIntro = false
+        s.x = 0.0; s.z = -16.0; s.heading = 0.0
+        s.fox = 0.3; s.foz = -29.8; s.foh = 0.0; s.fov = BASE_SPEED   // inside the trunk's clearance
+        s.cleared.add(tree.id); s.clearedAt[tree.id] = s.elapsed + 5.0
+        stepSimulation(s, 0.0, 1.0 / 60)
+        assertTrue(orbTrunkE(s, tree) >= 0.999)
+    }
+
+    /**
+     * Two trunks whose clearance ellipses overlap leave a cusp where they meet: every way on is inside one of them. The orb used to be
+     * pinned there for good (the wedge check fired every half second and its swing was undone by the push out of the trunks).
+     */
+    @Test fun followOrbLeavesTheCuspBetweenTwoTrunks() {
+        val a = Tree(0.0, -40.0, 1.0, "a"); val b = Tree(3.0, -40.0, 1.0, "b")
+        val s = Simulation()
+        s.mode = GameMode.FOLLOW
+        beginRun(s)
+        s.foPlan = 0; s.foPhase = 0.0
+        s.trees = listOf(a, b)
+        s.phase = Phase.RUNNING; s.foIntro = false
+        s.x = 10.0; s.z = -20.0; s.heading = 0.0
+        // where both clearance ellipses meet, on the runner's side, with the orb heading into the cusp
+        val ea = a.collisionRadii.first + FOLLOW_CLEAR; val eb = b.collisionRadii.first + FOLLOW_CLEAR
+        val px = (3.0 * 3.0 + ea * ea - eb * eb) / (2 * 3.0)
+        s.fox = px; s.foz = -40.0 + kotlin.math.sqrt(ea * ea - px * px); s.foh = 0.0; s.fov = BASE_SPEED; s.foOmega = 0.0
+        s.foStuckT = 0.0; s.foPx = s.fox; s.foPz = s.foz
+        val x0 = s.fox; val z0 = s.foz
+        for (i in 0 until 210) {
+            stepSimulation(s, 0.0, 1.0 / 60)
+            if (s.phase != Phase.RUNNING) break
+            assertTrue("orb slipped through the trunks (ghost) at step $i", s.foGhost == 0.0)
+            assertTrue("orb inside a trunk at step $i: ${orbHardE(s, a)} / ${orbHardE(s, b)} (berth ${s.foClear})", orbHardE(s, a) >= 0.98 && orbHardE(s, b) >= 0.98)
+        }
+        // Pinned, it would not have moved at all. The escape is planned at the first wedge check (half a second in), then followed as a curve
+        // (it first has to turn round), so in these 3.5 s (its turn is now as wide as a runner's) it gets some 5 m away, not the 8 the old instant swing managed.
+        val left = kotlin.math.hypot(s.fox - x0, s.foz - z0)
+        assertTrue("the orb is still pinned in the cusp (moved $left m)", left > 3.0)
+    }
+
+    /** Two trunks too close together for the orb to use the gap between them are one wall: it goes round the pair instead of into the gap. */
+    @Test fun followOrbGoesRoundAClosedGap() {
+        val a = Tree(0.0, -45.0, 1.0, "a"); val b = Tree(3.0, -45.0, 1.0, "b")
+        val s = Simulation()
+        s.mode = GameMode.FOLLOW
+        beginRun(s)
+        s.foPlan = 0; s.foPhase = 0.0
+        s.trees = listOf(a, b)
+        s.phase = Phase.RUNNING; s.foIntro = false
+        s.x = 10.0; s.z = -20.0; s.heading = 0.0
+        s.fox = 1.5; s.foz = -30.0; s.foh = 0.0; s.fov = BASE_SPEED; s.foOmega = 0.0     // dead ahead of the middle of the gap
+        s.foStuckT = 0.0; s.foPx = s.fox; s.foPz = s.foz
+        var passedAt = -1
+        for (i in 0 until 360) {
+            stepSimulation(s, 0.0, 1.0 / 60)
+            if (s.phase != Phase.RUNNING) break
+            assertTrue("orb inside a trunk at step $i", orbTrunkE(s, a) >= 0.999 && orbTrunkE(s, b) >= 0.999)
+            if (passedAt < 0 && s.foz < -48.0) passedAt = i
+        }
+        assertTrue("the orb did not get past the pair (pinned in the gap?)", passedAt >= 0)
+    }
+
+    /** One Survive run up to the red glow; [each] sees every step with the signed distance of the orb ahead of the runner and abeam of him (right is +). */
+    private fun surviveIntro(each: (Simulation, Double, Double) -> Unit): Simulation {
+        val s = Simulation()
+        s.mode = GameMode.SURVIVE
+        beginRun(s)
+        s.phase = Phase.RUNNING; s.distance = SURVIVE_DARK_AT + 1
+        s.trees = treesAround(0, 0, 0.57)
+        for (i in 0 until 900) {
+            stepSimulation(s, 0.0, 1.0 / 60)
+            val dx = s.fox - s.x; val dz = s.foz - s.z
+            each(s, dx * -kotlin.math.sin(s.heading) + dz * -kotlin.math.cos(s.heading), dx * kotlin.math.cos(s.heading) + dz * -kotlin.math.sin(s.heading))
+            if (surviveStage(s) == SurviveStage.RED) break
+        }
+        return s
+    }
+
+    /**
+     * The Survive intro: the red orb comes at the runner from ahead as the lights die (lens kick + sound once, driven by foKick), passes him on its
+     * side, never goes through a trunk, and is gone before the red glow starts.
+     */
+    @Test fun surviveOrbRushesPastBeforeTheRedGlow() {
+        var kicks = 0; var last = -1.0; var stageAtKick = SurviveStage.LIT
+        var shown = 0; var passLat = Double.NaN; var prevAhead = Double.NaN; var inTrunk = 0; var farthest = 0.0
+        val s = surviveIntro { sim, ahead, lat ->
+            if (sim.foKick >= 0 && last < 0) { kicks++; stageAtKick = surviveStage(sim) }
+            last = sim.foKick
+            if (followOrbShown(sim)) {
+                shown++; farthest = maxOf(farthest, ahead)
+                if (!prevAhead.isNaN() && prevAhead > 0 && ahead <= 0) passLat = lat
+                prevAhead = ahead
+                for (tree in sim.trees) {
+                    val ddx = sim.fox - tree.x; val ddz = sim.foz - tree.z
+                    if (ddx * ddx + ddz * ddz > 12.0) continue
+                    val (cx, cz) = tree.collisionRadii
+                    val e = kotlin.math.sqrt((ddx / (cx + FOLLOW_CLEAR)) * (ddx / (cx + FOLLOW_CLEAR)) + (ddz / (cz + FOLLOW_CLEAR)) * (ddz / (cz + FOLLOW_CLEAR)))
+                    if (e < 0.999) inTrunk++
+                }
+            }
+        }
+        assertEquals(1, kicks)
+        assertEquals(SurviveStage.DYING, stageAtKick)                         // it comes into view in the dying light, before the dark
+        assertTrue("the orb was never drawn", shown > 60)
+        assertTrue("it came from ahead (${"%.0f".format(farthest)} m)", farthest > 30.0)
+        assertTrue("the orb passed on side ${s.soSide} at $passLat m", passLat * s.soSide > 1.0 && kotlin.math.abs(passLat) < 10.0)
+        assertEquals("the orb went through a trunk", 0, inTrunk)
+        assertTrue("the orb is still there when the red glow starts", !followOrbShown(s))
+    }
+
+    /** The side the orb passes on alternates from run to run: right, left, right... (whichever it starts with). */
+    @Test fun surviveOrbAlternatesItsSide() {
+        val sides = (0 until 4).map { surviveIntro { _, _, _ -> }.soSide }
+        for (i in 1 until sides.size) assertTrue("the side did not change: $sides", sides[i] != sides[i - 1])
+    }
+
+    /** Classic and Survive have no limit to the heading any more: full steering for a few seconds turns the runner right round (it stopped at 37.5 degrees). */
+    @Test fun classicAndSurviveCanTurnAnyWay() {
+        for (mode in listOf(GameMode.CLASSIC, GameMode.SURVIVE)) {
+            val s = Simulation()
+            s.mode = mode
+            beginRun(s)
+            s.phase = Phase.RUNNING
+            for (i in 0 until 240) stepSimulation(s, 1.0, 1.0 / 60)
+            assertTrue("$mode: heading stopped at ${s.heading} rad", kotlin.math.abs(s.heading) > 3.0)
+        }
+    }
+
+    /** The lemon-yellow Boost orb: +25 % on the runner (the Follow orb does not speed up with it); it is one of four kinds, and the developer rate can switch it off. */
+    @Test fun boostOrbAddsAQuarterToTheRunnerAndIsOneOfFourKinds() {
+        fun metres(p: PowerUpType?): Double {
+            val s = Simulation()
+            beginRun(s)
+            s.phase = Phase.RUNNING; s.distance = 300.0
+            s.trees = emptyList()
+            s.powerUp = p; s.powerUpTime = 0.0
+            val d0 = s.distance
+            for (i in 0 until 30) stepSimulation(s, 0.0, 1.0 / 60)
+            return s.distance - d0
+        }
+        assertEquals(1.25, metres(PowerUpType.BOOST) / metres(null), 0.02)
+        assertEquals(1.0, metres(PowerUpType.GHOST) / metres(null), 0.02)
+        val s = Simulation(); beginRun(s); s.distance = 300.0
+        val plain = runnerPace(s)
+        s.powerUp = PowerUpType.BOOST
+        assertEquals(plain, runnerPace(s), 1e-9)                                           // the orb's idea of his pace does not include the Boost
+        val kinds = HashSet<PowerUpType>()
+        for (i in 0 until 400) placePowerUp(0.0, 0.0, i, 7, 0.0)?.let { kinds += it.type }
+        assertEquals(PowerUpType.values().toSet(), kinds)
+        val before = Tuning.boost
+        try {
+            Tuning.boost = 0.0
+            for (i in 0 until 400) assertTrue(placePowerUp(0.0, 0.0, i, 7, 0.0)?.type != PowerUpType.BOOST)
+        } finally { Tuning.boost = before }
+    }
+
+    /** A Follow run, after the intro, with the orb [gap] m ahead of the runner and [power] in his hands. */
+    private fun followAfterIntro(gap: Double, power: PowerUpType?): Simulation {
+        val s = Simulation()
+        s.mode = GameMode.FOLLOW
+        beginRun(s)
+        s.trees = emptyList()
+        for (i in 0 until 600) { stepSimulation(s, 0.0, 1.0 / 60); if (s.phase == Phase.RUNNING && !s.foIntro) break }
+        assertTrue(!s.foIntro)
+        s.fox = s.x - kotlin.math.sin(s.heading) * gap; s.foz = s.z - kotlin.math.cos(s.heading) * gap; s.foh = s.heading
+        s.powerUp = power; s.powerUpTime = 0.0
+        return s
+    }
+
+    /**
+     * With the Boost orb the orb can be caught, counted, and only when he is near enough: (1) not caught from farther than FOLLOW_CATCH_REACH; (2) caught
+     * within reach (count 1, the glitch runs, the lens kicks); (3) not twice for the same catch; (4) it flees (its pace is not capped, he is not stuck to it);
+     * (5) without the Boost orb it is never caught.
+     */
+    @Test fun boostOrbCatchesTheFollowOrbOnlyWhenNear() {
+        val far = followAfterIntro(8.0, PowerUpType.BOOST)
+        stepSimulation(far, 0.0, 1.0 / 60)
+        assertEquals(0, far.catches)
+        val none = followAfterIntro(FOLLOW_CATCH_REACH - 0.5, null)
+        stepSimulation(none, 0.0, 1.0 / 60)
+        assertEquals("caught without the Boost orb", 0, none.catches)
+        val s = followAfterIntro(FOLLOW_CATCH_REACH - 0.5, PowerUpType.BOOST)
+        stepSimulation(s, 0.0, 1.0 / 60)
+        assertEquals(1, s.catches)
+        assertTrue(s.foCaughtT >= 0.0)                                                      // the orb's glitch first...
+        assertTrue(orbCatchK(s) in 0.0..1.0 && orbCatchSpread(s) < 0.1)                      // ...starting whole, it slides apart once and together
+        assertEquals("it ran before it had formed again", 0.0, s.foRunT, 1e-9)
+        var maxRatio = 0.0; var glitchEnd = false; var kicked = false; var peak = 0.0
+        for (i in 0 until 240) {
+            stepSimulation(s, 0.0, 1.0 / 60)
+            if (s.foCaughtT >= 0.0) peak = maxOf(peak, orbCatchSpread(s))
+            if (s.foCaughtT < 0.0 && !glitchEnd) { glitchEnd = true; kicked = s.foKick in 0.0..0.05 && s.foRunT > FOLLOW_CATCH_RUN - 0.05 }
+            if (glitchEnd) maxRatio = maxOf(maxRatio, s.fov / runnerPace(s))
+        }
+        assertEquals("the same catch was counted again", 1, s.catches)
+        assertTrue("the glitch never ended", glitchEnd && orbCatchK(s) < 0.0)
+        assertTrue("it never slid apart", peak > 0.9)
+        assertEquals(0.0, orbCatchSpread(s), 1e-9)
+        assertTrue("no lens kick and run when it had formed again", kicked)
+        assertTrue("the orb does not flee after the catch (its pace peaked at $maxRatio x his)", maxRatio > FOLLOW_BOOST_RATIO + 0.02)
+    }
+
+    /** The ghost escape's alpha is 0 outside the escape, fades in and out inside it, and never leaves 0..1. */
+    @Test fun orbGhostAlphaFadesInAndOut() {
+        val s = Simulation()
+        s.foGhost = 0.0
+        assertEquals(0.0, orbGhostAlpha(s), eps)
+        s.foGhost = FOLLOW_GHOST_TIME - 0.01   // just started
+        assertTrue(orbGhostAlpha(s) < 0.05)
+        s.foGhost = FOLLOW_GHOST_TIME / 2      // in the middle
+        assertEquals(1.0, orbGhostAlpha(s), eps)
+        s.foGhost = 0.05                       // about to end
+        assertTrue(orbGhostAlpha(s) in 0.0..0.1)
+        for (k in 0..220) { s.foGhost = k / 100.0; assertTrue(orbGhostAlpha(s) in 0.0..1.0) }
+    }
+
+    /** When an escape ends, the route wish that built up in the pocket is damped and the muted time starts (its gain then ramps back). */
+    @Test fun escapeEndDampsTheRouteWish() {
+        val s = Simulation()
+        s.mode = GameMode.FOLLOW
+        beginRun(s)
+        s.foPlan = 0; s.foPhase = 0.0
+        s.trees = listOf()
+        s.phase = Phase.RUNNING; s.foIntro = false
+        s.x = 10.0; s.z = -20.0; s.heading = 0.0
+        s.fox = 0.0; s.foz = -34.0; s.foh = 0.0; s.fov = BASE_SPEED; s.foOmega = 0.0
+        s.foStuckT = 0.0; s.foPx = s.fox; s.foPz = s.foz
+        // a finished two-point (ghost) path: the next step ends it
+        s.foPathX[0] = s.fox; s.foPathZ[0] = s.foz; s.foPathX[1] = s.fox; s.foPathZ[1] = s.foz - 14.0
+        s.foPathN = 2; s.foPathI = 1; s.foPathT = FOLLOW_GHOST_TIME + 0.1; s.foGhost = 0.0
+        s.foPlanF = 1.0
+        stepSimulation(s, 0.0, 1.0 / 60)
+        assertEquals(0, s.foPathN)
+        assertEquals(FOLLOW_ESCAPE_TIME, s.foEscapeT, 1e-9)
+        assertTrue("the wish was not damped: ${s.foPlanF}", kotlin.math.abs(s.foPlanF) < 0.5)
+    }
+
+    /** The intro hands the runner's own turning rate over to the orb, and its route ease-in does not start again from nothing. */
+    @Test fun introHandsOverTheRunnersTurn() {
+        val s = Simulation()
+        s.mode = GameMode.FOLLOW
+        beginRun(s)
+        s.trees = treesAround(0, 0, 0.57)
+        var handedOver = false
+        for (i in 0 until 600) {
+            stepSimulation(s, 0.6, 1.0 / 60)   // (the run starts in AWAKENING: nothing moves for the first 1.15 s)
+            if (s.phase == Phase.FALLING || s.phase == Phase.FALLEN) break
+            if (s.phase == Phase.RUNNING && !s.foIntro) { handedOver = true; break }
+        }
+        assertTrue(handedOver)
+        assertTrue("foOmega=${s.foOmega}", kotlin.math.abs(s.foOmega) > 0.1)
+        assertTrue(s.foAge >= FOLLOW_INTRO_AGE)
+    }
+
+    /** The three levels: tree density, how fast the pace grows, and the top pace. */
+    @Test fun levelsHaveTheirTreeDensityAndPace() {
+        for ((d, v) in listOf(Difficulty.EASY to doubleArrayOf(0.57, 140.0, 13.0), Difficulty.NORMAL to doubleArrayOf(0.63, 110.0, 14.0), Difficulty.HARD to doubleArrayOf(0.69, 80.0, 15.0))) {
+            assertEquals(v[0], levelOf(d).treeGap, eps); assertEquals(v[1], levelOf(d).accel, eps); assertEquals(v[2], levelOf(d).maxSpeed, eps)
+        }
+    }
+
+    /**
+     * The intro orb's sideways dodge is a critically damped spring with a cap on its speed and acceleration: a trunk that suddenly comes into range (a jump of the
+     * target) is followed without a kink in the speed, without overshoot, and settles.
+     */
+    @Test fun introDodgeIsASmoothSpringWithoutOvershoot() {
+        for ((w, vMax, aMax) in listOf(Triple(3.0, 1.8, 5.0), Triple(3.6, 2.4, 8.0))) {
+            val s = Simulation()
+            val dt = 1.0 / 60
+            var lastV = 0.0; var worstJerk = 0.0; var maxV = 0.0; var maxN = 0.0
+            for (i in 0 until 600) {
+                introNudgeSpring(s, 2.6, 0.0, dt, w, vMax, aMax)
+                val v = kotlin.math.hypot(s.foIntroVX, s.foIntroVZ)
+                maxV = maxOf(maxV, v); maxN = maxOf(maxN, s.foIntroNudgeX)
+                worstJerk = maxOf(worstJerk, kotlin.math.abs(v - lastV) / dt); lastV = v
+            }
+            assertTrue("too fast: $maxV", maxV <= vMax + 1e-9)
+            assertTrue("the speed jumps: $worstJerk m/s^2", worstJerk <= aMax * 1.001)
+            assertTrue("overshoot: $maxN", maxN <= 2.6 + 1e-6)
+            assertEquals(2.6, s.foIntroNudgeX, 0.05)
+            assertEquals(0.0, s.foIntroNudgeZ, 1e-9)
+        }
+        val s = Simulation(); introNudgeSpring(s, 5.0, 5.0, 0.0, 3.0, 1.8, 5.0)
+        assertEquals(0.0, s.foIntroNudgeX, 0.0)                                              // a zero step does nothing
+    }
+}

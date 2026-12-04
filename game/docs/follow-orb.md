@@ -1,0 +1,130 @@
+# The Follow orb: how it moves (final design)
+
+Everything is in `sim/Simulation.kt` (`stepFollowOrb` and the functions around it); the tests are `FollowBehaviorTest.kt` and `SimulationTest.kt`. The
+older notes and models are kept in `follow-orb-motion-model/` (history only). Run logs of real games (Hard level) tuned every number below.
+
+## Goal
+A living light ahead of the runner: it winds and turns, plays, flees when he comes close, never comes at him or behind him on purpose, never wedges,
+and does not go through a trunk unless it is the last resort. Its speed is never a jerk.
+
+## Parts, in the order a run meets them
+1. **Intro** (`introAhead`, `placeIntroOrb`, `nudgeIntroOrb`): scripted in the runner's frame, `FOLLOW_INTRO_TIME` = 3.3 s. The orb starts behind him, passes
+   beside him (slowly, `FOLLOW_BESIDE_FROM..TO`), is invisible until it is 1 m ahead, and glides to `FOLLOW_START` (14 m) with a long easing tail (no brake). Its sideways path is a quintic ease with a sin-squared swing (no sideways speed at either end); a trunk in its way is looked for 22 m ahead, the give is smoothed (2/s) and limited to ~2.4 m/s.
+   While it is scripted it looks 12 m ahead: a trunk in its way bends its path sideways from afar (`lead`, an even arc), and the nudge is smoothed (2.6/s).
+   The hand-over gives the orb the runner's heading and turning rate and starts its route ease-in (`FOLLOW_INTRO_AGE`).
+2. **Pace**: a ratio controller (`ratio = 1 + GAIN * (gapGoal - gap)`, clamped 0.95..1.22) with a gap rhythm. The gap goal glides between behaviours (no jump).
+   It eases off by up to 12 % (+15 % in a bay) when a trunk is near ahead, smoothly by the free length.
+3. **Behaviours** WIND (far, full route waves), DRIFT, FLEE (near, flees; no waves), chosen by distance with hysteresis (the FLEE exit is always above its entry).
+4. **Route**: sums of waves (`FOLLOW_ROUTE_GAIN`), grown in over 12 s after the intro, scaled by how open the way is, switched every 5-11.5 s (the first one after ~14 s).
+5. **Look-ahead** (`orbLookAhead`): 11 arcs scored by free length, away-from-runner, the route wish and steadiness. In the open it never turns sharper than
+   `FOLLOW_OPEN_TURN` (1.1 rad/s, the runner's own 90th percentile).
+6. **Turn episodes** (`followTurnEpisode`): in the open it turns off its heading by ~12-45 degrees (smaller near the runner, bigger far from him), holds it
+   (long when far), and turns back by exactly as much (not to a "middle"). The wish is low-passed, so the way off and the way back are one curve, never an S.
+   An episode ends at once in a bay (free < 10 m), a close flee, an escape.
+7. **The runner's rhythm** (`foEnergy`, `foPulse`, `foLeadDir`): a slow measure of how lively he steers makes the episodes a little bigger / more frequent;
+   a turn he has stuck to (0.6 s) chooses the side of the next episode (it looks as if it leads him); the same turning rate pulses the orb's light (+14 %).
+   None of it steers the orb directly: he cannot drive it, and it never turns at him.
+8. **Bay** (`foBayT`): when every way ahead ends within 8 m (0.75 x its speed above 10.7 m/s: 11 m at the top pace) for 0.3 s while it is going at speed, it plans its way out at once (`orbPlanEscape`, a grid search),
+   not after it is pinned.
+9. **Wedge and escape**: pinned between trunks -> a planned escape path (three tries, each roomier), followed by pure pursuit with the turn eased.
+   Only when the third is blocked as well, or the runner is about to catch it in the pocket: the **ghost dash** (1.8 s, up to 3 s while still inside a trunk; not again within 3 s of one - a planned way out is tried first; the runner counts as "about to catch it" at 0.4 s of his pace, not 0.6).
+   The ghost keeps one heading (never a point it can circle), at most ~70 degrees off the way it faces and through as few trunks as possible (13 headings are tried).
+10. **Nearly caught**: `FOLLOW_CATCH` = 7.4 m (grows with the pace). The warning is a lens kick plus `foAlert`: the orb's light and halo grow from 1.6 x the catch
+    distance to the catch reach (fast up, slow down), so the danger is seen before it is felt.
+
+## Camera
+The eye is the runner's position, swaying and leaning. `keepEyeOutOfTrunks` (GameEngine) keeps it at least 0.22 m from the bark, so beside a trunk the near
+plane (0.1 m) never cuts it open.
+
+## Run log (developer settings)
+Off by default. Settings -> tap the version five times -> Developer settings -> **Run log** On; then *Save .txt* / *Clear*. While it is off nothing is
+sampled or written (`RunTrace.enabled`). The format is in `run-log.md`; it records the orb and the runner's own way (`me`, `w`, `tr`).
+
+## Tuning notes (from the logs)
+* The runner steers towards the orb with a lag of 0.5-1 s, weaves with a half period of ~1.9 s and ~45 degrees; most of his hits are on a straight run.
+* A fast, dense Hard forest is the critical case: the escape plan must start before the pocket (the bay rule), the ghost is rare (~1 %).
+* The constants are named `FOLLOW_*` at the top of `Simulation.kt`; change one at a time and read the next log (`TURN`/`turn-off`/`turn-back`, `esc`, `ghost` tags).
+
+## Log of 08:25 (3rd of December), what it changed
+* 7.4 s of ghost (two dashes, ~100 m through the trees): the dash is shorter (1.8 / 3 s), the "runner too near" test is 0.4 s of his pace, a second dash within 3 s tries a planned way first.
+* The bay is found earlier at the top pace (the free way at 15 m/s is 1 s long at 15 m).
+* A planned way whose target stays more than ~57 degrees off the heading for 0.9 s is given up (it had circled at 2.5 rad/s for 3 s); the escape pace drops only to 0.92 x his.
+* The intro's sideways jerk (~7 m/s for half a second as a trunk came into range) is gone: longer look-ahead, rate limit, smooth ends.
+
+## Log of 14:24 (3rd of December), what it changed
+* Normal: a third of the run was straight (|turning rate| < 0.08 rad/s), up to 3.8 s in one go, also while the free way shrank 27 -> 6 m; the late bay led to 3 ghost dashes (one threw it 11 m sideways). Hard: no ghost, same straightness.
+* Sway: a slow wave (`FOLLOW_SWAY`, periods ~6 s and ~3 s, ~20 deg) is added to the steering wish, also in a flee, fading near trunks. Straight is left to balancing.
+* Early, gentle dodge: the look-ahead arcs pay `FOLLOW_W_GENTLE` x (turn/cap)^2, so of the free arcs the gentlest wins: the dodge starts ~30 m ahead as a curve, with no quick zigzag.
+* Ghost: the dash heads at most `FOLLOW_GHOST_SWING` = 0.7 rad off the way it faces (was 1.2).
+* Intro: 3.9 s (was 3.3), the visible pass 1.25 s (was 0.85); its pace is 0.92 x his at the start and picks up (~1.06 x) towards the hand-over.
+* Tests: `followOrbIsRarelyStraightAndNeverForLong` (< 22 % straight, no stretch over 2.5 s), `followIntroStartsSlowAndPicksUp`. The limits are estimates; nothing was compiled or run here, so read the first test run and adjust them.
+
+## Log of 16:56 (3rd of December), the distance and his own style
+* Hard, 188 s: the closest the orb let him come was 1.2 m (the run ended on the 5th hit). Four spells under 7 m (6.7, 5.3, 7.1 and 1.2 m); in the last one it ran at 0.85-0.96 x his pace (top pace 15 m/s) for 4 s: the braking for bends and trunks ahead (up to 27 %) and the escape pace (0.92 x) add up, with no free way ahead (free = 0). The gap went 15 m -> 7.6 m -> 1.2 m, the ghost came at 4 m, too late.
+* Distance: `orbCloseness(gap)` is 0 from 15 m (`FOLLOW_SAFE_GAP`) and 1 at 10 m. It switches the brakes off (bend, trunk ahead, escape-path turn) and pushes the pace up to 1 + `FOLLOW_CLOSE_PUSH` (0.14) x his; so the closest he comes should stay around 10 m, and fewer escapes and ghost dashes are needed at all.
+* His style (from the `h=` column of the log): his turning rate is |0.17| median, 0.47 at the 75th and 0.70 at the 90th percentile, a half-period of 2.4 s (1.5-4.1 s); the orb had 0.14 / 0.26 / 0.38. The sway is stronger and a little quicker (`FOLLOW_SWAY` 0.34 -> 0.46, `FOLLOW_SWAY_W` 1.05 -> 1.25: a period of ~5 s), so its turns are of the size he makes himself; it is still below `FOLLOW_OPEN_TURN` (1.1).
+* Tests: `followOrbKeepsThePlayerFromComingClose` (< 8 m for at most 3 % of a run), and `Limits.minGap` (5 m, in every run). The limits are estimates; nothing was compiled or run here, so read the first test run and adjust them.
+* Not changed: the ghost's own trigger and path (TTC 0.4 s, swing 0.7 rad). With the pace push it should fire rarely; if the next log still shows dashes under 10 m, the next step is to start a planned way out at 12 m instead of 8.
+
+## The orb's voice: a sub-bass drone (4 Dec)
+* A looping low drone (`audio/OrbDrone.kt`), imitating the supplied "Sub Rumbles" excerpt (25-29 s: energy at ~34, 36 and 52 Hz, the 34/36 Hz pair beating twice a second as a slow pulse). It is built in code from eight sines (34, 36, 52 Hz and stronger partials at 70-280 Hz) and soft-clipped (tanh), which adds the harmonics of the sub tones that a phone speaker can actually reproduce (in my check, with a ~120 Hz high-pass as a phone speaker, ~19 % rms of full scale remains, against ~6 % for the pure sines) into a 2 s table in which every frequency has a whole number of cycles, so it loops without a seam or a click. No sample file ships.
+* It is mixed into the forest loop's own thread (`ForestAudio`), after the low-pass: one add and multiply per sample, no extra AudioTrack, no extra thread; ~176 KB of memory. It exists only while the Follow orb is on screen (`followOrbShown`, Follow mode); otherwise the level is 0 and the table is not even read.
+* Loudness by the gap: `OrbDrone.level` is 1.08 at 3 m and falls to 0 at 16 m as u^2.8 (u = how far from 16 m), a long curved tail, not a cut: at the orb's cruise gap (8.5-13 m) it is hardly heard (~0.12 at 10 m), and it swells clearly as it comes near (~0.35 at 7 m, ~0.65 at 5 m); at a catch or near catch (3 m or nearer) it is 8 % louder than the loudest of the rest (level 1.08) (the distance at which the orb is lost); the level glides (0.3 s) so changes never click. It also pans to the side the orb is on (up to +-40 % between the channels). The in-app audio switch and the system volume govern it like everything else.
+* Tests: `OrbDroneTest` (seamless loop, no clipping, the beat, monotone level, pan). The levels (`MAX_LEVEL` 0.9, the curve) are estimates; nothing was compiled or run.
+* Survive (4 Dec): the same drone. In the intro, while the red orb rushes past, by its gap and side exactly as in Follow. Once the red light is on the orb is behind him, unseen: silence (`OrbDrone.CHASE_BASE` 0), and a drone from the middle only when he hits a tree: it swells to full level with the light when he hits a tree (`Simulation.threat` jumps to 1 and decays over 1 s, the same value that flares the red light) and falls back with it. Test: `chaseDroneSwellsWithTheRedLightAndFallsBack`. Not compiled or run here.
+* Tail and catch (4 Dec): the level is a core (0 at 16 m, u^2.8: hardly heard at the cruise gap, swelling near) plus a very quiet tail that eases out to nothing at 26 m with zero slope (`OrbDrone.TAIL_M`, 8 % of the level; so the sound never ends in a cut and the orb is faintly heard from farther). 1.08 at 3 m or nearer. During a catch and the run-off after it (`foCaughtT`, then `foRunT` 6 s easing out) the range grows by 4 m (core) and 8 m (tail) and it is up to 20 % louder, capped at 1.3 (x `MAX_LEVEL` 0.9, that is near full scale together with the forest: if it clips, lower the cap). Estimates; nothing compiled or run here.
+* Louder catch, longer tail (4 Dec, later): the tail now eases out to nothing at 36 m (`TAIL_M`, was 26: +10 m, flatter, no cut); during a catch and the run-off after it the drone is up to 50 % louder (`RUN_LOUDER`), heard 10 m farther (`RUN_RANGE`), cap 1.8. As that is above full scale, the drone has its own soft limiter in the mix (`ForestAudio.soft`, tanh, round peaks instead of clipping; per sample only while it sounds). Estimates; nothing compiled or run here.
+* The catch surge (4 Dec): at the catch itself and again when it sets off (the lens kick), for `OrbDrone.BURST_S` (0.3 s: a 0.04 s rise, a curved fall) the drone surges: 35 % louder on top of the level plus 0.25, so it is heard from a few metres off too (`OrbDrone.burst`). The cap is 2.2 (with the soft limiter in the mix). Test: `theCatchSurgeRisesFastAndEndsInPointThreeSeconds`. The 35 % is a guess: because of the limiter a plain 10 % would hardly be heard. Not compiled or run here.
+* Cheaper, the same sound (4 Dec): the drone's table is built by rotating phasors instead of a `sin()` per partial per sample (the same values to ~1e-12, ~10x cheaper, `rotatedTableMatchesTheDirectSines`) and kept (`sharedTable`), so the audio thread's start does not wait on it and a restarted thread does not rebuild it; the limiter's `tanh` is a lookup table with interpolation (`OrbDrone.fastTanh`, error < 1e-4, `lookupTanhIsTheRealTanh`): two per sample while the drone sounds. Nothing to save in the look: the orbs are shared meshes drawn with a model matrix (and LOD), there is no per-frame mesh building. Estimates; not compiled or run here.
+* Stereo, placed in space (4 Dec): the drone sits where the orb is, left or right of the runner's heading (`OrbDrone.pan` from the right-hand component of the vector to the orb). Equal-power pan (`leftGain` / `rightGain`: straight ahead 1 and 1, at the side ~1.4 on its side and ~0.2 on the other, reaching 80 % of the way so it never goes fully one-sided), and the far ear hears it up to 20 samples (~0.45 ms) later (`lagLeft` / `lagRight`: both ears read the same table, one a few samples behind: free). Smoothed over 0.3 s as before. In the Survive intro it swings round as the orb rushes past; with the red light on it comes from the middle. Test: `theDroneSitsWhereTheOrbIsInStereo`. Front and back are not told apart (a 34-280 Hz drone has no cue for it that a phone speaker or earbuds could carry). Not compiled or run here.
+* Stereo made cheaper again (4 Dec): whether the drone sounds, and the two ears' read positions, are decided once per 1024-sample chunk instead of per sample (the level is constant within a chunk; the read positions just step on, no modulo per sample); when it is silent the drone's position does not even advance; straight ahead (equal gain and no lag) the table is read once and the limiter runs once. The sound is the same. Not compiled or run here.
+
+## Smoother intro, escapes and less sticking (4 Dec, from the Stuck log)
+Read: 6 runs (4 Follow, 2 Survive), Hard. What the log showed, and what changed (all by reading and numbers, nothing compiled or run here):
+* **The intro's quick dodges.** The sideways give that keeps the intro orb off the trunks (and the Survive intro orb, which passes at ~30 m/s) followed its target through a rate limit (2.4 / 3.5 m/s): where the limit bit, the speed had a kink, which read as a quick, robotic sidestep. Now a critically damped spring (`introNudgeSpring`: natural frequency 3.0 rad/s, speed cap 1.8 m/s, acceleration cap 5 m/s^2 in the Follow intro; 3.6 / 2.4 / 8 in Survive, which passes faster): the speed is continuous, there is no overshoot, and a trunk that comes into range suddenly is eased into. Test: `introDodgeIsASmoothSpringWithoutOvershoot`.
+* **Sticking.** In the run of 08:52 the orb had the way ahead at 0 m (free = 0) for 0.4, 0.2, 1.6, 0.3 and 2.7 s, with hardly any turn (om ~ 0): it slid along a trunk. Two gates held the bay check (which plans a way out) back: the quiet time after an escape (`foEscapeT`) and the first 6 s of the orb's life (`foAge`). Now they do not apply when the way is blocked outright (`FOLLOW_BLOCKED`, free < 3.5 m: the bay check works in the quiet time and from 1.5 s of age, and may repeat after 1.0 s instead of 2.0 s). Everything else is as it was; the wedge, loop and ghost checks stay as the safety nets.
+* **Robotic escapes.** The escape path steered at 2.5 x the heading error, clamped at ~2.1 rad/s, with the turning rate allowed to change by 5 rad/s^2: a small error was a full-rate turn at once (the log: om = 1.9-2.2 for a second, three times in 15 s). Now the gain is `FOLLOW_ESCAPE_GAIN` 1.9 and the change `FOLLOW_ESCAPE_ACCEL` 4.0: the same top rate, reached over a longer, rounder ramp, so the arcs are more like a runner's. The ghost dash and the other steering are unchanged.
+* **Not found.** The orb itself was never at a standstill in this log (its speed stayed 8-20 m/s, `free` 0 stretches were slides and ghost dashes); the run of 08:09 and the one of 08:52 end without an END line (the log stops: the game was left). The three catches of the run of 09:26 (20.8, 68.5, 100.0 s) were counted and each followed by the near-catch rule as designed.
+
+## Lost orb, intro zig-zag (4 Dec, from the log of 10:44; estimates, nothing compiled or run)
+
+- **Lost at ~17 s with no hit (10:27, 10:28):** he turned 65 deg in 1.5 s, the orb kept going along its line, ended abeam and then behind, and was lost at 34 m.
+  The aim bend towards his heading (`FOLLOW_LEAD_MAX` 0.6 rad) now grows by `FOLLOW_LEAD_WIDE` 0.8 rad between a 17 m and a 26 m gap, so far from him the orb
+  turns back in front of him. A turn episode neither starts farther than `FOLLOW_EPI_GAP` 19 m nor continues beyond 22 m.
+- **Intro zig-zag:** the intro's look-ahead decided the side round a trunk from the sign of its lateral offset, which flips while the pass moves the base
+  sideways. The side is now chosen once per trunk (when it comes in sight; on the line it goes the way it already leans) and kept for the whole intro
+  (`Simulation.foIntroSides`, cleared at every start), so the pass is one arc.
+- Tests: `introOrbKeepsOneSideRoundATrunk`, `orbIsNotLostWhenTheRunnerTurnsAway` (FollowBehaviorTest).
+- Not changed (still to watch): the ghost passes (`GHOST escape` in a pocket right after the intro, 10:37 t=37.9) and the three escapes at t=6.6-10 of that run.
+
+## Intro: dodge from a forecast (4 Dec, from the intro log of 11:21; estimates, nothing compiled or run)
+
+- Reported: about half of the dodges were right; sometimes it pressed to the left although a trunk stood there too and pulled in front of him; sometimes it
+  dodged for no reason. Cause: each trunk pushed on its own, judged from where the orb IS (out on the pass, 4-6 m to the side), not from where it will be.
+- Now `introForecastLead` (Follow intro only; the Survive intro keeps the old per-trunk lead): the orb's path of the next 4 s is known (the pass in his frame
+  plus his pace). Every trunk is checked at the moment the orb reaches it, at the sideways place it will be then. Candidate shifts (-2.8..2.8 m, 0.4 m
+  steps) are scored over all the trunks at once; a shift counts only as far as the dodge spring can reach by then (1.8 m/s after 0.3 s): the intro must end
+  ahead of him, and a sidestep it cannot make is no way out. Small shifts and the shift it already has are preferred (with no trunk on its path the shift is 0).
+- The ring push close round a trunk and the hard `keepOrbOutOfTrunks` rule are unchanged. Max shift 2.2 -> 2.8 m (`INTRO_LEAD_MAX`).
+- Test: `introOrbDodgesOnlyTrunksOnItsPath`. The per-trunk side memory (`foIntroSides`) now only serves the Survive intro.
+
+### Intro dodge: side changes and a shorter pass (4 Dec, 11:27)
+
+- Reported: it need not end ahead of him at any price (that forced a too-fast sidestep); it may be shorter; it should just rush past him: from the left it may go off
+  to the right, from the right to the left.
+- `introForecastLead` now also picks a forward shift (-6..+3 m, 3 m steps) beside the sideways one (now up to +-4.5 m, 0.5 m steps, so the pass can switch
+  to his other side): the intro may end up to 6 m nearer to him than the usual 14 m; the normal steering then opens the gap. A shorter pass costs a little
+  (so with nothing in the way it is the usual pass); while it is level with him it keeps 1.5 m sideways (never through the runner).
+- The dodge spring is a bit stronger (top speed 1.8 -> 2.4 m/s, acceleration 5 -> 7 m/s^2; still critically damped, no overshoot). The Survive intro keeps its old values.
+
+### Intro forecast follows his turning; calmer settling after the rush (4 Dec, log of 11:54; estimates, nothing compiled or run)
+
+- The log (v829) showed the intro itself much better, but the orb passed within 0.4 m of trunk centres twice: he turned ~50 deg during the intro, and the orb sits in
+  HIS frame, so it swept sideways with him through trunks the straight forecast had cleared. `introForecastLead` now forecasts in world coordinates: his heading
+  keeps turning at his low-passed rate (`foOmega`, ~1 s time constant), the orb's pass (+ the chosen shift) is laid out along that curve, and every trunk is scored by
+  the closest the orb comes to it over the next 4 s (not only at one crossing time).
+- Settling: for ~3 s after the hand-over its turning rate is limited to 55 % and comes back as a ramp (a flee has the full rate at once), so it rounds trunks slowly and
+  in good time and speeds up again into the flee.
+- Not found in the log: the "through a trunk body where it could go round / stuck where it fits" cases (no hits or ghost flags in that run). If it recurs, send the log of such a place.
+
+- The element viewer (developer settings) shows the Follow orb weaving through a grove with its drone: see `docs/element-viewer.md`.

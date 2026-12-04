@@ -72,8 +72,21 @@ object StudioHook {
     /** A rövid hangok (gömb felvétele, vége, lencse-rándulás) a stúdióban is szólnak; a zene nem. */
     @JvmStatic fun cueOk(canPlay: Boolean): Boolean = canPlay || camera != null
 
-    /** Easter egg: a Követő gömb menekülése (a kiinduló pont, az irány és a kezdet ideje a játék óráján), null = nincs. */
-    @Volatile var flee: DoubleArray? = null
+    /** A Követő gömb zúgása: amíg a gömb a ligetben kering, a hangsáv nyitva (a zene hangereje közben 0, lásd [musicMul]). */
+    @Volatile @JvmField var droneOn = false
+    @JvmStatic fun loopOk(canPlay: Boolean): Boolean = canPlay || droneOn
+    @JvmStatic fun droneRun(running: Boolean): Boolean = running || droneOn
+    @JvmStatic fun musicMul(enabled: Boolean): Float = if (enabled || camera == null) 1f else 0f
+    @Volatile var audio: ForestAudio? = null
+
+    /** A Követő gömb menekülése koppintásra (a játék elem-nézőjének útja: a fák között, majd vissza), és a kezdete a játék óráján. */
+    class Run(val flee: com.woodlandweave.run.gallery.Gallery.Flee, val t0: Double) {
+        var kicked = false; var burstT = -1.0; var last = t0
+        val tmp = DoubleArray(3)
+    }
+
+    /** Easter egg: a Követő gömb menekülése, null = nincs (a gömb a helyén lebeg). */
+    @Volatile var flee: Run? = null
 
     /** Ennyivel tolódik ki a köd (és a fák kirajzolási távolsága), hogy a kiválasztott elem a kamera távolságától függetlenül tiszta legyen. */
     @Volatile private var fogPush = 0f
@@ -82,8 +95,12 @@ object StudioHook {
     @JvmStatic fun afterFrame(e: GameEngine) {
         GT.tick()
         val cam = camera
-        if (cam == null || !cam.free || e.sim.phase != Phase.MENU) { fogPush = 0f; flee = null; return }
-        flee?.let { f -> stepFlee(e, f) }
+        if (cam == null || !cam.free || e.sim.phase != Phase.MENU) {
+            fogPush = 0f; flee = null
+            if (droneOn) { droneOn = false; audio?.setOrb(0f, 0f) }
+            return
+        }
+        flee?.let { f -> stepFlee(e, f) } ?: run { if (droneOn) { droneOn = false; audio?.setOrb(0f, 0f) } }
         fogPush = max(0.0, cam.dist - 8.0).toFloat()
         val c = e.camera
         val yaw = cam.yaw; val pitch = cam.pitch; val d = cam.dist
@@ -99,23 +116,26 @@ object StudioHook {
     }
 
     /**
-     * A Követő gömb menekülése: amíg szétcsúszik és összeáll, a helyén marad; utána a kamerától elfelé elszalad ~16 m-re,
-     * ott marad egy kicsit, majd visszajön a helyére.
+     * A Követő gömb menekülése, mint a játék elem-nézőjében: amíg szétcsúszik és összeáll, a helyén marad; utána a lencse rándul (a hangjával),
+     * és a kamerától elfelé elszalad a fák között kanyarogva (Gallery.fleePath), megáll, majd ugyanazon az úton visszajön a helyére. Közben szól a zúgása.
      */
-    private fun stepFlee(e: GameEngine, f: DoubleArray) {
+    private fun stepFlee(e: GameEngine, f: Run) {
         val s = e.sim
-        val t = s.elapsed - f[4]
-        val fx = FOLLOW_CATCH_FX
-        if (t >= fx && f[5] < 0.5) { f[5] = 1.0; if (s.foKick < 0.0) s.foKick = 0.0 }   // összeállt: a lencse rándul (a hangjával)
-        fun smooth(x: Double) = x.coerceIn(0.0, 1.0).let { it * it * (3 - 2 * it) }
-        val away = when {
-            t < fx -> 0.0
-            t < fx + 1.3 -> 16.0 * smooth((t - fx) / 1.3)
-            t < fx + 2.8 -> 16.0
-            t < fx + 4.3 -> 16.0 * (1.0 - smooth((t - fx - 2.8) / 1.5))
-            else -> { s.fox = f[0]; s.foz = f[1]; flee = null; return }
-        }
-        s.fox = f[0] + f[2] * away; s.foz = f[1] + f[3] * away
+        val t = s.elapsed - f.t0
+        val dt = (s.elapsed - f.last).coerceIn(0.0, 0.1); f.last = s.elapsed
+        if (!f.kicked && f.flee.kicked(t)) { f.kicked = true; if (s.foKick < 0.0) s.foKick = 0.0; f.burstT = 0.0 }
+        val going = f.flee.at(t, f.tmp)
+        s.fox = f.tmp[0]; s.foz = f.tmp[1]
+        if (!going) { flee = null; droneOn = false; audio?.setOrb(0f, 0f); return }
+        // a zúgás: a távolság és az oldal a kamerához képest (a kamera messzebb van, mint egy futó: a távolság 0,6-szorosa)
+        val c = e.camera
+        val dx = s.fox - c.ex; val dz = s.foz - c.ez
+        val g = hypot(dx, dz) * 0.6
+        if (f.burstT >= 0) { f.burstT += dt; if (f.burstT > 0.4) f.burstT = -1.0 }
+        val burst = if (f.burstT >= 0) com.woodlandweave.run.audio.OrbDrone.burst(f.burstT) else 0.0
+        val hd = kotlin.math.atan2(-(c.tx - c.ex), -(c.tz - c.ez))
+        droneOn = true
+        audio?.setOrb(com.woodlandweave.run.audio.OrbDrone.level(g, 0.0, burst), com.woodlandweave.run.audio.OrbDrone.pan(dx * cos(hd) - dz * sin(hd), g))
     }
 
     private var unblockTick = 0
@@ -145,6 +165,11 @@ object StudioHook {
             // a kép széléig: a látószög is számít (álló képernyőn kb. ±20°), nem csak a középvonal
             if (dist < reach + uc * sqrt(len2) * 0.38) want += tr.id
         }
+        applyHidden(e, want)
+    }
+
+    private fun applyHidden(e: GameEngine, want: Set<String>) {
+        val s = e.sim
         if (want == hidden) return
         val before = s.clearedAt.size
         for (id in hidden) if (id !in want) { s.cleared.remove(id); s.clearedAt.remove(id) }
@@ -182,7 +207,7 @@ object StudioHook {
 private class Session(ctx: Context, private val cam: StudioCamera) : LiveSession {
     private val app = ctx.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-    private val audio = ForestAudio(app).also { runCatching { it.start() } }   // a zene néma (hang ki); csak a rövid hangok szólnak (StudioHook.cueOk)
+    private val audio = ForestAudio(app).also { runCatching { it.start() }; StudioHook.audio = it }   // a zene néma; a rövid hangok (StudioHook.cueOk) és a Követő gömb zúgása szól
     private val engine = GameEngine(scope, SettingsRepo(app), audio, Haptics(app), RunLog())
     private val glView = GameView(ctx, engine)
     private var settings = Settings(sound = false, haptics = false, touch = true, mode = GameMode.FREEROAM, mood = ForestMood.MANUAL, timeOfDay = 0f)
@@ -344,6 +369,7 @@ private class Session(ctx: Context, private val cam: StudioCamera) : LiveSession
                 else GameTarget(what, "Gömbök", bx, gy, bz - 1.1, if (n >= 5) 10.0 else 7.5, 0.32)
             }
             what == "follow" -> {
+                // a helyén lebeg; koppintásra szétcsúszik és összeáll, elszalad a fák között, majd visszajön (tapAt, StudioHook.stepFlee)
                 engine.post { engine.orbs.clear(); s.fox = bx; s.foz = bz }
                 StudioHook.forced = StudioHook.forced + "follow"
                 GameTarget("follow", "Követő gömb", bx, gy, bz, 4.2, 0.12)
@@ -429,11 +455,12 @@ private class Session(ctx: Context, private val cam: StudioCamera) : LiveSession
         val followD = if (StudioHook.force("follow")) miss(s.fox, groundHeight(s.fox, s.foz) + 1.15, s.foz) else null
         if (followD != null && followD < bestD) {
             if (StudioHook.flee != null) return true
-            // menekülés a kamerától elfelé (vízszintesen)
-            val dl = hypot(fx, fz).takeIf { it > 1e-6 } ?: 1.0
+            // menekülés a kamerától elfelé, a fák között kanyarogva (a játék elem-nézőjének útja), majd vissza a helyére
             engine.post {
+                if (StudioHook.flee != null) return@post
                 s.foCaughtT = 0.0
-                StudioHook.flee = doubleArrayOf(s.fox, s.foz, fx / dl, fz / dl, s.elapsed, 0.0)
+                val path = com.woodlandweave.run.gallery.Gallery.fleePath(s.trees, s.fox, s.foz, fx, fz)
+                StudioHook.flee = StudioHook.Run(path, s.elapsed)
             }
             return true
         }

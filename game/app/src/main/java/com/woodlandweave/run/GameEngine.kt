@@ -1,0 +1,744 @@
+package com.woodlandweave.run
+
+import android.os.SystemClock
+import com.woodlandweave.run.audio.Cue
+import com.woodlandweave.run.audio.ForestAudio
+import com.woodlandweave.run.audio.Haptics
+import com.woodlandweave.run.audio.OrbDrone
+import com.woodlandweave.run.gallery.Gallery
+import com.woodlandweave.run.audio.Sting
+import com.woodlandweave.run.data.Settings
+import com.woodlandweave.run.data.SettingsRepo
+import com.woodlandweave.run.diag.RunLog
+import com.woodlandweave.run.diag.RunTrace
+import com.woodlandweave.run.gl.GlassState
+import com.woodlandweave.run.sim.*
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import java.util.concurrent.ConcurrentLinkedQueue
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.floor
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sin
+import kotlin.math.tan
+
+class Orb(val p: PowerUp, var taken: Double? = null)
+
+class CameraPose {
+    var ex = 0.0; var ey = 1.6; var ez = 0.0
+    var tx = 0.0; var ty = 1.6; var tz = -18.0
+    var rotX = 0.0; var rotY = 0.0; var rotZ = 0.0
+}
+
+/** What Compose draws. Immutable, published a few times per second. */
+data class UiState(
+    val phase: Phase = Phase.MENU,
+    val pause: PauseState = PauseState.NONE,
+    val distance: Int = 0,
+    val power: PowerUpType? = null,
+    val leavingPower: PowerUpType? = null,
+    val secretCount: Int? = null,
+    val catchCount: Int? = null,      // Follow mode: how many times the orb has been caught with the Boost orb this run
+    val totalCatches: Int = 0,        // Follow mode: all catches, over all runs
+    val bestSecrets: Int = 0,
+    val settings: Settings = Settings(),
+    val warp: Float = 0f,
+    val warpFlash: Float = 0f,
+    val ready: Boolean = false,
+    /** The id of the element on show in the element viewer (developer settings), null when it is closed. */
+    val gallery: String? = null,
+)
+
+/**
+ * Owns the simulation, the camera and the UI state. All mutation happens
+ * on the GL thread inside [frame]; the UI talks to it through [post].
+ */
+class GameEngine(
+    private val scope: CoroutineScope,
+    private val repo: SettingsRepo,
+    val audio: ForestAudio,
+    private val haptics: Haptics,
+    /** The diary of the runs (see RunTrace); the settings save it as a .txt. */
+    val runLog: RunLog = RunLog(),
+) {
+    private val trace = RunTrace(runLog).also { it.enabled = false }   // off until the settings say otherwise
+    val sim = Simulation()
+    val camera = CameraPose()
+    /** Where the UI's glass panels are, for the effect pass's backdrop blur. */
+    val glass = GlassState()
+    private val commands = ConcurrentLinkedQueue<() -> Unit>()
+
+    // Input (written by sensor / touch threads).
+    @Volatile var touch = 0.0
+    @Volatile var tilt = 0.0
+    @Volatile var touchMode = false
+    val tiltCal = TiltCal()
+
+    @Volatile var settings = Settings()
+        private set
+
+    /** Follow mode, for the edge glow: where the orb is relative to the view (rad, + = to the left, 0 = dead ahead), the gap (m), and whether it applies. */
+    @Volatile var orbBearing = 0.0
+    @Volatile var orbGap = 0.0
+    @Volatile var orbHintOn = false
+
+    // World bookkeeping read by the renderer.
+    @Volatile var worldVersion = 0
+    /** Lattice centre (cell indices) the current trees were generated around; written before worldVersion is bumped. */
+    @Volatile var worldCx = 0; @Volatile var worldCz = 0
+    var secrets: List<Secret> = emptyList(); private set
+    var gates: List<Gate> = emptyList(); private set
+    var dayGates: List<DayGate> = emptyList(); private set
+    val orbs = ArrayList<Orb>()
+    val spores = ArrayList<Spore>(FOREST_POLLEN_COUNT)
+    var redMix = 0.0; private set
+    var dieRef = 0.0; private set
+    var ghostK = 0.0; private set
+    var lampX = 0.0; var lampY = 0.0; var lampZ = 0.0; var lampIntensity = 65.0; private set
+    var lean = 0.0; private set
+    var menuLook = 0.0; private set
+    var steeringNow = 0.0; private set
+
+    private var lampSway = 0.0
+    private var previousPhase = Phase.MENU
+    private var lastImpact = 0.0
+    private var stage = SurviveStage.LIT
+    private var lastOrbSpawn = 0.0
+    private var pollenGeneration = 0
+    private var keyCx = Int.MIN_VALUE; private var keyCz = Int.MIN_VALUE; private var keyUniverse = Int.MIN_VALUE
+    private var pollenUniverse = Int.MIN_VALUE
+    private var lastPowerUp: PowerUpType? = null
+    private var lastCatches = 0
+    private var lastRing = -1
+    private var lastWarp = -1.0
+    private var lastDive = -1.0
+    private var lastFoKick = -1.0
+    private var lastWarpOut = -1.0
+    private var activePower: PowerUpType? = null
+    private var leavingPower: PowerUpType? = null
+    private var leavingUntilNs = 0L
+    private var lastPowerType: PowerUpType? = null
+    private var secretCount = 0
+    private var lastPublishNs = 0L
+    private var published = UiState()
+    private var uiBest = 0
+    private var uiLast = 0
+    private var uiBestSecrets = 0
+    private var uiTotalCatches = 0
+
+    private val _ui = MutableStateFlow(UiState())
+    val ui: StateFlow<UiState> = _ui
+
+    fun post(block: () -> Unit) { commands.add(block) }
+
+    // ---- commands from the UI -------------------------------------------------------------
+
+    fun applySettings(next: Settings) = post {
+        val prev = settings
+        settings = next
+        touchMode = next.touch
+        trace.enabled = next.runLog   // the diary is written only while it is switched on (developer settings)
+        uiBest = next.best; uiLast = next.last
+        uiBestSecrets = max(uiBestSecrets, next.bestSecrets)
+        uiTotalCatches = max(uiTotalCatches, next.totalCatches)
+        audio.setMode(next.sound, inRun())
+        // Apply the seasonal soundtrack at the moment persisted settings arrive.
+        // Do not rely on the simulation event loop to propagate a menu setting change.
+        audio.setChristmas(next.christmas)
+        // Developer rates: applied at once, and the gates / holes / relics around the runner are generated again with them.
+        val d = next.dev
+        if (d != prev.dev) {
+            Tuning.freezer = d.freezer / 100.0; Tuning.ghost = d.ghost / 100.0; Tuning.shockwave = d.shockwave / 100.0; Tuning.boost = d.boost / 100.0; Tuning.boostFx = d.boostFx / 100.0
+            Tuning.dayGates = d.dayGates / 100.0; Tuning.surviveGates = d.surviveGates / 100.0
+            Tuning.blackHoles = d.blackHoles / 100.0; Tuning.secrets = d.secrets / 100.0
+            keyCx = Int.MIN_VALUE
+        }
+        if (sim.phase == Phase.MENU) applySelection()
+        publish(force = true)
+    }
+
+    fun start() = post {
+        val s = sim
+        if (s.phase != Phase.MENU && s.phase != Phase.FALLEN) return@post
+        applySelection()
+        beginRun(s)
+        touch = 0.0; tilt = 0.0
+        recenterTilt()
+        // The relics come back every run (beginRun cleared them); only the best count is kept.
+        secretCount = s.found.size
+        audio.play(Sting.START)
+        publish(force = true)
+    }
+
+    fun pause() = post {
+        if (requestPause(sim)) { touch = 0.0; trace.flush(); publish(force = true) }
+    }
+
+    fun resume() = post {
+        if (requestResume(sim)) { recenterTilt(); publish(force = true) }
+    }
+
+    fun exitToMenu() = post { if (requestExit(sim)) publish(force = true) }
+
+    // The sensor callback (main thread) and the commands (GL thread) both touch the calibration.
+    fun recenterTilt() { synchronized(tiltCal) { tilt = 0.0; resetTilt(tiltCal, nowMs()) } }
+
+    fun onTiltSample(raw: Double, angle: Int, now: Double) {
+        synchronized(tiltCal) { tilt = updateTilt(tiltCal, raw, angle, now) }
+    }
+
+    // ---- helpers --------------------------------------------------------------------------
+
+    private fun nowMs() = SystemClock.uptimeMillis().toDouble()   // the same clock the tilt sensor stamps its samples with
+    private fun inRun() = (sim.phase == Phase.AWAKENING || sim.phase == Phase.RUNNING) && sim.pause == PauseState.NONE
+
+    /** The menu, or a fully paused run: nothing on screen moves fast, so the renderer may hold 30 fps (see GameRenderer.onDrawFrame). */
+    val idleScreen: Boolean get() = (sim.phase == Phase.MENU && sim.pause == PauseState.NONE) || sim.pause == PauseState.PAUSED
+
+    private fun applySelection() {
+        val s = sim
+        if (s.mode == settings.mode && s.difficulty == settings.difficulty) return
+        s.mode = settings.mode
+        s.difficulty = settings.difficulty
+        s.cell = ""
+    }
+
+    private fun buzz(vararg p: Long) { if (settings.haptics) haptics.pulse(*p) }
+
+    private fun smoothstep(x: Double, a: Double, b: Double): Double {
+        if (x <= a) return 0.0
+        if (x >= b) return 1.0
+        val t = (x - a) / (b - a)
+        return t * t * (3 - 2 * t)
+    }
+
+    private fun smootherstep(x: Double, a: Double, b: Double): Double {
+        if (x <= a) return 0.0
+        if (x >= b) return 1.0
+        val t = (x - a) / (b - a)
+        return t * t * t * (t * (t * 6 - 15) + 10)
+    }
+
+    // ---- the frame ------------------------------------------------------------------------
+
+    fun frame(raw: Double) {
+        var command = commands.poll()
+        while (command != null) { command(); command = commands.poll() }
+        if (Gallery.active) { galleryFrame(raw); return }
+        val s = sim
+        rebuildWorldIfNeeded()
+        // In the menu and while paused a drag (or tilt) looks around; while running it steers.
+        val lookMode = s.phase == Phase.MENU || s.phase == Phase.FALLEN || s.pause != PauseState.NONE
+        steeringNow = if (lookMode && abs(touch) > 0.06) touch.coerceIn(-1.0, 1.0) else getSteering(touchMode, touch, tilt)
+        stepSimulation(s, steeringNow, raw)
+        trace.onStep(s, raw)
+        handleEvents(raw)
+        updateCamera(raw)
+        publish(force = false)
+    }
+
+    private fun rebuildWorldIfNeeded() {
+        val s = sim
+        val cx = floor(s.x / CELL).toInt(); val cz = floor(s.z / CELL).toInt()
+        if (s.cell.isNotEmpty() && cx == keyCx && cz == keyCz && s.universe == keyUniverse) return
+        keyCx = cx; keyCz = cz; keyUniverse = s.universe
+        s.cell = "$cx,${cz}u${s.universe}"
+        val level = levelOf(s.difficulty)
+        // The forest layout is the same in every universe: nothing re-rolls (no trees popping up in front of the runner) when
+        // a black hole is entered or left. Only the hue and the holes change with the universe.
+        var trees = treesAround(cx, cz, level.treeGap)
+        if (s.mode == GameMode.FREEROAM) {
+            secrets = secretsAround(s.x, s.z)
+            gates = gatesAround(s.x, s.z)
+            dayGates = dayGatesAround(s.x, s.z)
+            val holes = holesAround(s.x, s.z, s.universe)
+            fun open(x: Double, z: Double) =
+                secrets.all { hypot(x - it.x, z - it.z) > SECRET_CLEARING } &&
+                    gates.all { hypot(x - it.x, z - it.z) > GATE_CLEARING } &&
+                    dayGates.all { hypot(x - it.x, z - it.z) > DAYGATE_CLEARING } &&
+                    holes.all { hypot(x - it.x, z - it.z) > HOLE_CLEARING }
+            trees = trees.filter { open(it.x, it.z) }
+        } else { secrets = emptyList(); gates = emptyList(); dayGates = emptyList() }
+        if (Gallery.active) trees = galleryScene(trees)
+        s.trees = trees
+        worldCx = cx; worldCz = cz
+        refreshForestPollen(cx, cz, s.universe)
+        worldVersion++
+    }
+
+    /** Sparse, deterministic forest pollen. Only recycled when it leaves the visible area. */
+    private fun refreshForestPollen(cx: Int, cz: Int, universe: Int) {
+        if (pollenUniverse != universe) {
+            spores.clear()
+            pollenUniverse = universe
+        }
+        val wx = cx * CELL
+        val wz = cz * CELL
+        for (i in 0 until FOREST_POLLEN_COUNT) {
+            val old = spores.getOrNull(i)
+            val dx = old?.x?.minus(wx) ?: Double.POSITIVE_INFINITY
+            val dz = old?.z?.minus(wz) ?: Double.POSITIVE_INFINITY
+            if (old == null || dx * dx + dz * dz > 46.0 * 46.0) {
+                val generation = pollenGeneration++
+                val sx = wx + (hash(cx + i * 17, cz - i * 11, 701 + generation * 31) - .5) * 64.0
+                val sz = wz + (hash(cx - i * 13, cz + i * 19, 709 + generation * 31) - .22) * 68.0
+                val h = 1.25 + hash(cx + i * 23, cz - i * 7, 719 + generation * 31) * 2.9
+                val phase = hash(cx - i * 5, cz + i * 29, 727 + generation * 31) * (2.0 * PI)
+                val strength = .48 + hash(cx + i * 31, cz + i * 3, 733 + generation * 31) * .52
+                val spore = Spore(sx, sz, groundHeight(sx, sz), h, phase, strength)
+                if (old == null) spores += spore else spores[i] = spore
+            }
+        }
+    }
+
+    private fun handleEvents(raw: Double) {
+        val s = sim
+        if (s.phase != previousPhase) {
+            if (s.phase == Phase.AWAKENING || s.phase == Phase.MENU) {
+                orbs.clear(); lastOrbSpawn = 0.0; lastRing = -1
+            }
+            if (s.phase == Phase.AWAKENING) { dieRef = 0.0; ghostK = 0.0 }
+            previousPhase = s.phase
+            onPhase(s.phase, floor(s.distance).toInt())
+        }
+        audio.setMode(settings.sound, inRun())
+        if (s.impact > 0 && lastImpact <= 0) { buzz(65); audio.impactDip() }
+        lastImpact = s.impact
+
+        // Survive sequence: lights die, a dark moment, then the pursuer arrives.
+        val st = surviveStage(s)
+        if (st != stage) {
+            if (st == SurviveStage.DYING) audio.setMuffled(true)
+            if (st == SurviveStage.RED) { audio.play(Sting.THREAT); buzz(40, 40, 90) }
+            if (st == SurviveStage.LIT) audio.setMuffled(false)
+            stage = st
+        }
+        val lying = s.phase == Phase.FALLING || s.phase == Phase.FALLEN
+        val redGoal = if (st == SurviveStage.RED) (if (lying) 1.0 else .8 + s.threat * .2) else 0.0
+        redMix += (redGoal - redMix) * min(1.0, raw * (if (redGoal > redMix) 9.0 else 2.5))
+        val dieTarget = if (s.surviveTime >= 0) min(1.0, s.surviveTime / LIGHTS_DIE) else 0.0
+        dieRef = if (dieTarget >= dieRef) dieTarget else dieRef + (dieTarget - dieRef) * min(1.0, raw * 1.2)
+
+        updateOrbs(raw)
+
+        if (s.mode == GameMode.FREEROAM) {
+            for (g in gates) if (passGate(s, g)) { buzz(30, 40, 30); audio.cue(if (s.surviveTime >= 0) Cue.GHOST else Cue.END) }   // in / out of Survive
+            for (g in dayGates) if (enterDayGate(s, g)) break
+            for (sec in secrets) if (discoverSecret(s, sec)) onSecret()
+        }
+        if (s.dive >= 0 && lastDive < 0) { buzz(40, 30, 60, 30, 80); audio.cue(Cue.GHOST) }   // into the day gate
+        if (s.dive < 0 && lastDive >= 0) audio.cue(Cue.END)                                   // out of it
+        lastDive = s.dive
+        if (s.foKick >= 0 && lastFoKick < 0) { buzz(40, 30, 60); audio.cue(Cue.ORB) }   // Follow: the orb comes into view / was nearly caught: the lens kick, with the reverbed pickup sound
+        lastFoKick = s.foKick
+        if (s.catches > lastCatches) {   // caught it: counted for good at once
+            buzz(50, 30, 70, 30, 90)
+            val n = s.catches - lastCatches
+            uiTotalCatches += n
+            scope.launch { repo.addCatches(n) }
+        }
+        lastCatches = s.catches
+        // The Follow orb's drone: louder the nearer it is, from the side it is on; silent when it is not on screen.
+        // Follow, and the Survive intro (the red orb rushing past): by the gap and the side. Survive, once the red light is on: the orb is behind him, unseen,
+        // so a quiet drone from the middle that swells with the light when he hits a tree (s.threat) and falls back as the light does.
+        var orbLv = 0f; var orbPan = 0f
+        if (followOrbShown(s)) {
+            val dx = s.fox - s.x; val dz = s.foz - s.z; val g = hypot(dx, dz)
+            // a catch and the run-off after it (6 s, easing out): louder and heard farther
+            val fx = if (s.foCaughtT >= 0.0) 1.0 else (s.foRunT / FOLLOW_CATCH_RUN).coerceIn(0.0, 1.0)
+            // and a short surge (0.3 s) at the catch itself and again as it sets off, when the lens kicks
+            val burst = max(OrbDrone.burst(s.foCaughtT), if (s.foRunT > 0.0 && s.foCaughtT < 0.0) OrbDrone.burst(FOLLOW_CATCH_RUN - s.foRunT) else 0.0)
+            orbLv = OrbDrone.level(g, fx, burst); orbPan = OrbDrone.pan(dx * cos(s.heading) - dz * sin(s.heading), g)
+        }
+        if (surviveOn(s)) orbLv = max(orbLv, OrbDrone.chaseLevel(redMix, s.threat))
+        audio.setOrb(orbLv, orbPan)
+    }
+
+    private fun updateOrbs(raw: Double) {
+        val s = sim
+        val live = orbs.any { it.taken == null }
+        if (canSpawnPowerUp(s, lastOrbSpawn, live)) {
+            val index = floor(s.distance / powerUpGap()).toInt()
+            val p = placePowerUp(s.x, s.z, index, floor(s.distance).toInt(), s.heading)
+            if (p != null) {
+                // Never let a wisp hang inside a trunk: slide it to open ground beside the nearest tree.
+                for (tree in s.trees) {
+                    val clear = .45 * tree.scale + .22 + 1.3
+                    val dx = p.x - tree.x; val dz = p.z - tree.z; val d = hypot(dx, dz)
+                    if (d >= clear) continue
+                    val nx = if (d > .001) dx / d else 1.0; val nz = if (d > .001) dz / d else 0.0
+                    p.x = tree.x + nx * clear; p.z = tree.z + nz * clear
+                }
+                orbs += Orb(p); lastOrbSpawn = s.distance
+            }
+        }
+        // In-place compaction: keeps the survivors in order without a temporary list and set every frame.
+        var kept = 0
+        for (r in 0 until orbs.size) {
+            val orb = orbs[r]
+            val taken = orb.taken
+            if (taken != null) { if ((s.elapsed - taken) / .25 >= 1) continue; orbs[kept++] = orb; continue }
+            if (hypot(orb.p.x - s.x, orb.p.z - s.z) > 70) continue
+            if (collectPowerUp(s, orb.p)) { orb.taken = s.elapsed; onPowerUp(orb.p.type) }
+            orbs[kept++] = orb
+        }
+        while (orbs.size > kept) orbs.removeAt(orbs.size - 1)
+
+        if (lastPowerUp != null && s.powerUp == null) onPowerUpEnd()
+        lastPowerUp = s.powerUp
+        val ring = if (s.powerUp == PowerUpType.SHOCKWAVE) min(SHOCKWAVE_RINGS - 1, floor(s.powerUpTime / SHOCKWAVE_GAP).toInt()) else -1
+        if (ring > lastRing && ring > 0) audio.cue(Cue.RING)
+        lastRing = ring
+        if (s.warp >= 0 && lastWarp < 0) { buzz(60, 40, 120, 40, 60); audio.cue(Cue.GHOST) }   // into the black hole
+        if (s.warpOut >= 0 && lastWarpOut < 0) { buzz(120, 30, 40); audio.cue(Cue.END) }   // out of it
+        lastWarp = s.warp; lastWarpOut = s.warpOut
+
+        val ghostLeft = POWERUP_DURATION - s.powerUpTime
+        val ghostTarget = if (s.powerUp == PowerUpType.GHOST) smootherstep(ghostLeft, 0.0, 1.6) else 0.0
+        ghostK += (ghostTarget - ghostK) * min(1.0, raw * (if (ghostTarget > ghostK) 7.0 else 5.0))
+        if (ghostK < .01) ghostK = 0.0
+    }
+
+    // ---- UI event hooks -------------------------------------------------------------------
+
+    private fun onPhase(next: Phase, score: Int) {
+        if (next == Phase.MENU) { applySelection(); audio.setMuffled(false) }
+        if (next == Phase.FALLING) {
+            audio.play(Sting.END)
+            uiLast = score; uiBest = max(uiBest, score)
+            buzz(70, 60, 110, 60, 150)
+            scope.launch { repo.recordScore(score) }
+        }
+    }
+
+    private fun onPowerUp(type: PowerUpType) {
+        lastPowerType = type; activePower = type; leavingPower = null
+        buzz(35, 30, 60)
+        audio.cue(Cue.GHOST)   // the ghost orb's sound for every orb (and Cue.END, its fading, when it runs out)
+    }
+
+    private fun onPowerUpEnd() {
+        activePower = null
+        leavingPower = lastPowerType
+        leavingUntilNs = System.nanoTime() + 1_100_000_000L
+        buzz(25)
+        audio.cue(Cue.END)
+    }
+
+    private fun onSecret() {
+        secretCount = sim.found.size
+        buzz(30, 50, 30, 50, 80)
+        audio.cue(Cue.SECRET)
+        if (secretCount > uiBestSecrets) {
+            uiBestSecrets = secretCount
+            val best = uiBestSecrets
+            scope.launch { repo.setBestSecrets(best) }
+        }
+    }
+
+    // ---- the element viewer (developer settings, bottom tab) ------------------------------------
+    // The simulation stands still at the element (it is never stepped), the game's own renderer draws only the element's layers (see Gallery.shows), and the
+    // camera turns round it. Touching it plays its sound; the Follow orb weaves through a grove, with its drone, and comes back.
+
+    private var gYaw = 0.6; private var gPitch = 0.2; private var gDist = 10.0
+    private var gFx = 0.0; private var gFz = 0.0
+    private var gFollow = false; private var gFlee: Gallery.Flee? = null; private var gFleeT = 0.0; private var gFleeKicked = false
+    private var gBurstT = -1.0
+    private var gSingle: Tree? = null
+    private val gTmp = DoubleArray(3)
+
+    fun galleryOpen(id: String?) = post {
+        val s = sim
+        if (id == null) {
+            Gallery.item = null
+            orbs.clear(); gFollow = false; gFlee = null; gSingle = null
+            audio.setOrb(0f, 0f)
+            s.reset(s.difficulty, settings.mode, Phase.MENU)
+            keyCx = Int.MIN_VALUE; previousPhase = Phase.MENU
+            publish(force = true)
+            return@post
+        }
+        val item = Gallery.byId(id) ?: return@post
+        Gallery.item = item
+        orbs.clear(); gFollow = false; gFlee = null; gSingle = null; gBurstT = -1.0
+        s.reset(s.difficulty, item.mode, Phase.RUNNING)
+        previousPhase = Phase.RUNNING
+        val spot = Gallery.locate(id) ?: Gallery.Spot(0.0, 0.0)
+        gFx = spot.x; gFz = spot.z
+        if (id == "oak" || id == "pine" || id == "ancient") gSingle = Tree(spot.x, spot.z, 1.0, "gallery-$id")
+        s.x = gFx; s.z = gFz; s.cell = ""; keyCx = Int.MIN_VALUE
+        rebuildWorldIfNeeded()
+        if (id == "follow") {
+            val c = Gallery.groveCentre(s.trees, gFx, gFz)
+            gFx = c.first; gFz = c.second
+            s.x = gFx; s.z = gFz; s.cell = ""; keyCx = Int.MIN_VALUE
+            rebuildWorldIfNeeded()
+            // it hovers in the open spot of the grove; a tap makes it run off round the trunks and come back (see galleryTap)
+            gFollow = true
+            s.fox = gFx; s.foz = gFz; s.foh = 0.0; s.fov = 0.0; s.foCaughtT = -1.0
+        }
+        item.power?.let { orbs += Orb(PowerUp(gFx, gFz, it, "gallery-orb")) }
+        gYaw = 0.6; gPitch = item.pitch; gDist = item.dist
+        publish(force = true)
+    }
+
+    /** One finger turns the camera round the element (pixels), two fingers zoom ([zoom] > 1 = closer). */
+    fun galleryOrbit(dx: Float, dy: Float, zoom: Float) = post {
+        val item = Gallery.item ?: return@post
+        gYaw -= dx * 0.0085
+        gPitch = (gPitch + dy * 0.006).coerceIn(0.03, 1.3)
+        if (zoom > 0f && zoom != 1f) gDist = (gDist / zoom).coerceIn(item.dist * 0.45, item.dist * 1.8)
+    }
+
+    /** A tap on the element: what it does in the game (the orbs' pickup sound, the relics' chime), with a short buzz. */
+    fun galleryTap() = post {
+        val item = Gallery.item ?: return@post
+        val s = sim
+        when {
+            item.power != null -> {
+                val o = orbs.firstOrNull()
+                if (o != null && o.taken == null) { o.taken = s.elapsed; audio.cue(Cue.GHOST); buzz(35, 30, 60) }
+            }
+            item.id == "follow" -> if (gFlee == null) {
+                // as on a catch: it slides apart and together, then the lens kicks and it scurries off away from the camera, round the trunks, and comes back
+                val c = camera
+                gFlee = Gallery.fleePath(sim.trees, gFx, gFz, gFx - c.ex, gFz - c.ez)
+                gFleeT = 0.0; gFleeKicked = false
+                s.foCaughtT = 0.0; gBurstT = 0.0
+                buzz(40, 30, 60)
+            }
+            item.id.startsWith("relic") -> { audio.cue(Cue.SECRET); buzz(30, 50, 30) }
+            item.id == "gate" -> { audio.cue(Cue.RING); buzz(30, 40, 30) }
+            item.id == "daygate" || item.id == "hole" -> { audio.cue(Cue.GHOST); buzz(40, 30, 60) }
+        }
+    }
+
+    /** What is in the world while the viewer shows one element: only that element and, round it, no trunk within [GALLERY_CLEAR] m (the camera turns there). */
+    private fun galleryScene(trees: List<Tree>): List<Tree> {
+        val item = Gallery.item ?: return trees
+        if (item.id == "forest") return trees
+        // the Follow orb hovers in the open spot of a grove: the trunks round it stay (it runs off round them), only those by the camera go
+        if (item.id == "follow") return trees.filter { hypot(it.x - gFx, it.z - gFz) > GALLERY_FOLLOW_CLEAR }
+        secrets = secrets.filter { hypot(it.x - gFx, it.z - gFz) < 1.0 }
+        gates = gates.filter { hypot(it.x - gFx, it.z - gFz) < 1.0 }
+        dayGates = dayGates.filter { hypot(it.x - gFx, it.z - gFz) < 1.0 }
+        val kept = trees.filter { hypot(it.x - gFx, it.z - gFz) > GALLERY_CLEAR }
+        val one = gSingle
+        return if (one != null) kept + one else kept
+    }
+
+    private fun galleryFrame(raw: Double) {
+        val s = sim
+        val item = Gallery.item ?: return
+        s.elapsed += raw; s.phaseTime += raw
+        rebuildWorldIfNeeded()
+        // the Follow orb: it hovers in place; after a tap the catch glitch, the lens kick, the run-off round the trunks and the way back
+        val flee = gFlee
+        if (flee != null) {
+            gFleeT += raw
+            if (s.foCaughtT >= 0.0) { s.foCaughtT += raw; if (s.foCaughtT >= FOLLOW_CATCH_FX) s.foCaughtT = -1.0 }
+            if (!gFleeKicked && flee.kicked(gFleeT)) { gFleeKicked = true; s.foKick = 0.0; gBurstT = 0.0; audio.cue(Cue.ORB) }
+            if (!flee.at(gFleeT, gTmp)) { gFlee = null; s.foCaughtT = -1.0 }
+            s.fox = gTmp[0]; s.foz = gTmp[1]
+        }
+        if (s.foKick >= 0) { s.foKick += raw; if (s.foKick >= GATE_KICK_TIME) s.foKick = -1.0 }
+        // a power-up orb that was tapped fades, and a new one forms where it was
+        val o = orbs.firstOrNull()
+        if (o != null) {
+            val t = o.taken
+            if (t != null && s.elapsed - t > 0.9) { orbs.clear(); orbs += Orb(o.p) }
+        }
+        // the camera: round the element, never under the ground; the lamp is the camera's own
+        val c = camera
+        val gy = groundHeight(gFx, gFz)
+        val ty = gy + item.lookY
+        val hd = gDist * cos(gPitch)
+        c.tx = gFx; c.tz = gFz; c.ty = ty
+        c.ex = gFx + sin(gYaw) * hd; c.ez = gFz + cos(gYaw) * hd
+        c.ey = max(groundHeight(c.ex, c.ez) + 0.6, ty + gDist * sin(gPitch))
+        c.rotX = 0.0; c.rotY = 0.0; c.rotZ = 0.0
+        s.heading = atan2(-(c.tx - c.ex), -(c.tz - c.ez))
+        lampX = c.ex; lampY = c.ey + .35; lampZ = c.ez; lampIntensity = 65.0
+        lean = 0.0; menuLook = 0.0; redMix = 0.0; dieRef = 0.0; ghostK = 0.0
+        audio.setMode(settings.sound, true)
+        // the Follow orb has its drone from the start (as in a run): by the distance and the side it is on, with the surge at a tap
+        var lv = 0f; var pan = 0f
+        if (gFollow) {
+            val dx = s.fox - c.ex; val dz = s.foz - c.ez
+            val g = hypot(dx, dz) * GALLERY_EAR   // the viewer's camera is farther than a runner is: the distance is scaled so the drone is clearly heard
+            if (gBurstT >= 0) { gBurstT += raw; if (gBurstT > 0.4) gBurstT = -1.0 }
+            val burst = if (gBurstT >= 0) OrbDrone.burst(gBurstT) else 0.0
+            lv = OrbDrone.level(g, 0.0, burst)
+            pan = OrbDrone.pan(dx * cos(s.heading) - dz * sin(s.heading), g)
+        }
+        audio.setOrb(lv, pan)
+        publish(force = false)
+    }
+
+    // ---- camera and lamp -------------------------------------------------------------------
+
+    private fun updateCamera(raw: Double) {
+        val s = sim
+        val t = s.elapsed
+        val lying = s.phase == Phase.FALLING || s.phase == Phase.FALLEN
+        val fall = if (lying) smoothstep(s.phaseTime, 0.0, 1.25) else 0.0
+        val waking = if (s.phase == Phase.AWAKENING) 1 - smoothstep(s.phaseTime, 0.0, 1.15) else 0.0
+        val bump = if (s.impact > 0) sin((1 - s.impact / IMPACT_DURATION) * PI) * s.impactSide else 0.0
+        val leanAmount = lean
+        val running = s.phase == Phase.RUNNING
+        val steering = steeringNow
+        val leanTarget = if (lying) sin(t * .13) * .035 else steering
+        val bob = if (running) (sin(s.stride) * .5 + .5) * .03 else sin(t * .4) * .012
+        val lateralStep = if (running) sin(s.stride * .5) * .09 else 0.0
+        val stepX = cos(s.heading) * lateralStep
+        val stepZ = -sin(s.heading) * lateralStep
+        lean += (leanTarget - lean) * min(1.0, raw * (if (running) 15.0 else 2.0))
+        val c = camera
+        if (!lying) fallBackDone = false
+        else if (!fallBackDone) { fallBack = fallBackDistance(s); fallBackDone = true }
+        c.ex = s.x + fall * .45 + leanAmount * .3 + stepX + sin(s.heading) * fallBack * fall
+        c.ey = groundHeight(s.x, s.z) + 1.6 - fall * 1.28 + bob
+        c.ez = s.z + fall * .65 + stepZ + cos(s.heading) * fallBack * fall
+        if (!lying && s.phase != Phase.MENU) keepEyeOutOfTrunks(c, s)
+        val canLook = s.phase == Phase.MENU || s.phase == Phase.FALLEN || s.pause != PauseState.NONE
+        val lookTarget = if (canLook) steering * .5 else 0.0
+        menuLook += (lookTarget - menuLook) * min(1.0, raw * (if (canLook) 1.4 else 6.0))
+        // Day gate: the runner falls face first into the hole, the world switches at the middle, and he comes up out of the ground and stands.
+        // The camera only pitches (down into the hole, then up at the new sky, then level): it never rolls and never swings round.
+        val dive = if (s.dive >= 0) min(1.0, s.dive / DAYGATE_TIME) else -1.0
+        val vh = s.heading + menuLook
+        if (s.mode == GameMode.FOLLOW && running && !s.foIntro) {     // the glow only starts once the orb has rushed past
+            var d = kotlin.math.atan2(-(s.fox - c.ex), -(s.foz - c.ez)) - vh
+            while (d > PI) d -= 2 * PI
+            while (d < -PI) d += 2 * PI
+            orbBearing = d; orbGap = hypot(s.fox - s.x, s.foz - s.z); orbHintOn = true
+        } else orbHintOn = false
+        val tx = s.x - sin(vh) * 18 + stepX
+        val tz = s.z - cos(vh) * 18 + stepZ
+        c.tx = tx; c.tz = tz
+        c.ty = groundHeight(s.x, s.z) * .6 + groundHeight(s.x - sin(vh) * 18, s.z - cos(vh) * 18) * .4 + 1.62 + fall * 3
+        val warpW = warpEnvelope(s)
+        if (dive >= 0) {
+            val pitch = if (dive < .5) -1.3 * sin(PI / 2 * dive / .5)             // looking down into the hole
+                        else 1.3 * (1 - smoothstep(dive, .5, 1.0))                   // the same view from the new world's side (pitch mirrored), then level
+            c.ey -= 1.05 * sin(PI * dive)
+            c.ty = c.ey + 18 * tan(pitch)
+        }
+        c.rotX = warpW * sin(t * 1.7) * .035 + bump * .085 + waking * sin(t * 5) * .045 + fall * .065 * sin(t * .32) +
+            (if (running) sin(s.stride) * .006 else 0.0)
+        c.rotY = -leanAmount * .06
+        c.rotZ = warpW * (sin(t * 1.1) * .12 + sin(t * 2.7) * .04) - leanAmount * .065 + bump * .12 + fall * .72 +
+            waking * sin(t * 4) * .03 + (if (running) sin(s.stride * .5) * .007 else sin(t * .4) * .008)
+
+        val swayTarget = if (running) -steering * .55 else 0.0
+        lampSway += (swayTarget - lampSway) * min(1.0, raw * 4)
+        val stepSway = if (running) sin(s.stride) * .09 else 0.0
+        val rx = cos(vh); val rz = -sin(vh)
+        lampX = c.ex + rx * (lampSway + stepSway)
+        lampY = c.ey + .35 + (if (running) (sin(s.stride) * .5 + .5) * .05 else 0.0)
+        lampZ = c.ez + rz * (lampSway + stepSway)
+        val flicker = if (lying) (if (sin(t * 5.7) + sin(t * 13.2) > .25) .14 else .035) else 1 - waking * .8
+        lampIntensity = 65 * flicker
+    }
+
+    private var fallBack = 0.0; private var fallBackDone = false
+
+    /**
+     * The runner may touch a trunk (his body is 0.16 m wide), but his eye sways 0.09 m with the stride and leans up to 0.3 m with the steering: beside
+     * a trunk it ended up inside it, the near plane (0.1 m) cut it open and the view flickered. The eye is pushed out of the trunk's ellipse to
+     * [EYE_TRUNK_CLEAR] from the bark, on the same ellipse the body uses (so it is a few centimetres at most and moves as smoothly as he does).
+     */
+    private fun keepEyeOutOfTrunks(c: CameraPose, s: Simulation) {
+        for (tree in s.trees) {
+            val dx = c.ex - tree.x; val dz = c.ez - tree.z
+            if (dx * dx + dz * dz > 16.0) continue
+            if (s.cleared.contains(tree.id)) continue
+            val (cx, cz) = tree.collisionRadii
+            val rx = cx - BODY_RADIUS + EYE_TRUNK_CLEAR; val rz = cz - BODY_RADIUS + EYE_TRUNK_CLEAR
+            val nx = dx / rx; val nz = dz / rz
+            val len = hypot(nx, nz)
+            if (len < 1.0 && len > 1e-6) { c.ex = tree.x + dx / len; c.ez = tree.z + dz / len }
+        }
+    }
+
+    /**
+     * The final hit: the fall is the original one, only shifted straight back (opposite to the heading), eased in together with it, so the eye
+     * never gets into a trunk. The distance is worked out once when the fall starts (the runner stands still then), so nothing jumps about:
+     * the least that keeps the whole path of the fall clear of every nearby trunk.
+     */
+    private fun fallBackDistance(s: Simulation): Double {
+        val bx = sin(s.heading); val bz = cos(s.heading)
+        var back = 0.0
+        while (back < 2.5) {
+            var clear = true
+            loop@ for (tree in s.trees) {
+                if (s.cleared.contains(tree.id)) continue
+                if (hypot(tree.x - s.x, tree.z - s.z) > 5.0) continue
+                val (cx, cz) = tree.collisionRadii
+                val rx = cx + FALL_CLEAR; val rz = cz + FALL_CLEAR
+                for (k in 0..10) {
+                    val f = k / 10.0
+                    val nx = (s.x + f * .45 + bx * back * f - tree.x) / rx
+                    val nz = (s.z + f * .65 + bz * back * f - tree.z) / rz
+                    if (nx * nx + nz * nz < 1.0) { clear = false; break@loop }
+                }
+            }
+            if (clear) return back
+            back += .05
+        }
+        return back
+    }
+
+    // ---- publishing to Compose --------------------------------------------------------------
+
+    private fun publish(force: Boolean) {
+        val now = System.nanoTime()
+        if (!force && now - lastPublishNs < 90_000_000L) return
+        lastPublishNs = now
+        val s = sim
+        if (leavingPower != null && now > leavingUntilNs) leavingPower = null
+        val menuPhase = s.phase == Phase.MENU || s.phase == Phase.FALLEN
+        val pauseUi = when (s.pause) {
+            PauseState.NONE, PauseState.RESUMING -> PauseState.NONE
+            PauseState.EXITING -> PauseState.EXITING
+            else -> PauseState.PAUSED
+        }
+        val next = UiState(
+            phase = s.phase,
+            pause = pauseUi,
+            distance = floor(s.distance).toInt(),
+            power = activePower,
+            leavingPower = leavingPower,
+            secretCount = if (s.mode == GameMode.FREEROAM) secretCount else null,
+            catchCount = if (s.mode == GameMode.FOLLOW) s.catches else null,
+            totalCatches = uiTotalCatches,
+            bestSecrets = uiBestSecrets,
+            settings = settings.copy(best = uiBest, last = uiLast),
+            warp = warpEnvelope(s).toFloat(),
+            warpFlash = if (s.warpOut >= 0) (1 - s.warpOut / WARP_EXIT_TIME).toFloat().coerceIn(0f, 1f) else 0f,
+            ready = true,
+            gallery = Gallery.item?.id,
+        )
+        if (next != published || menuPhase) { published = next; _ui.value = next }
+    }
+
+    companion object {
+        const val FOREST_POLLEN_COUNT = 24
+        /** How far outside a trunk's collision footprint the eye stays during the fall after the final hit (m). */
+        const val FALL_CLEAR = .45
+        const val BODY_RADIUS = .16        // the runner's body radius used for trunk contact (see Simulation.kt)
+        const val EYE_TRUNK_CLEAR = .22    // the least distance of the eye from the bark: more than the near plane (0.1 m) and the stride's sway
+    }
+}
+
+private const val GALLERY_FOLLOW_CLEAR = 6.5   // no trunk this near the hovering Follow orb (the camera turns round it at ~5 m)
+private const val GALLERY_EAR = 0.6         // the viewer's camera is farther from the orb than a runner is: the drone hears it this much nearer
+private const val GALLERY_CLEAR = 18.0      // no trunk this near the element on show (m)
+

@@ -40,5 +40,7 @@ android/local.properties
 *.keystore
 *.jks
 
-# a CI ide csekkolja ki a játék repóját (gamegen)
-/game/
+# a game/ mappa a beépített játék alapja (a repó része); a CI egy megadott game_ref-et ide csekkol ki
+/game-remote/
+/game/build/
+/game/.gradle/

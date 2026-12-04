@@ -65,11 +65,12 @@ saját renderelője fut (GameRenderer, Meshes, Shaders, PostFx, Simulation – p
   átkerülnek, ahol a szám ugyanaz); más repónál a felső sávban a *▶ Játék-nézet* vált át.
 - **Kimenet**: *Módosított ZIP mentése* (a teljes repó + `GameStudio/CHANGES.md`, `changes.patch`, `revert.patch`), *Patch mentése*
   (git-szerű diff, a játék repójában `git apply`), *Visszaállító patch*.
-- **CI**: a workflow a játék repóját a `game/` mappába csekkolja ki (Run workflow → *game_ref*: ág/címke/commit). Ha a Kotlin fordító egy
-  cserélt számot nem fogad el (pl. Long paraméter), a `tools/build-with-game.sh` a hibából kizárja (`gamegen/exclude.txt`, a futás
-  naplójában listázva) és újrafordít. A játék repója egy új build után `repository_dispatch` (`game-updated`) eseménnyel automatikusan
-  újraépítheti a stúdiót (ehhez a játék repójában egy GameStudióra írási joggal bíró token kell).
-- Helyben: a játék repóját tedd a `game/` mappába (vagy `GAME_DIR=<mappa>`); nélküle a stúdió beépített játék nélkül fordul.
+- **CI**: az alap a stúdió repójában lévő játék: a `game/` mappa (most a woodland-weave-run 2.0.0, az elem-nézős változat; a VERSION fájl szerint); ezt az
+  ágra/commitra feltöltve a következő build már azzal épül. Más változathoz Run workflow → *game_ref* (ág/címke/commit a
+  Szucsy92/woodland-weave-run repóban), vagy a játék repójából `repository_dispatch` (`game-updated`, `client_payload.ref`): ilyenkor
+  az a változat épül be a GitHubról. Ha a Kotlin fordító egy cserélt számot nem fogad el (pl. Long paraméter), a
+  `tools/build-with-game.sh` a hibából kizárja (`gamegen/exclude.txt`, a futás naplójában listázva) és újrafordít.
+- Helyben: a repó `game/` mappája az alap (vagy `GAME_DIR=<mappa>`).
 
 ## Első beüzemelés (egyszer)
 
@@ -119,3 +120,8 @@ Ezt a kódot **nem fordítottam le** (nem volt Android SDK / Kotlin-fordító); 
 3. Keresés, patch-import, a további TS funkciók
 
 A web változat addig a referencia marad; ha a natív változat eléri a paritást, a `src/` törölhető.
+
+## Követő gömb a stúdióban
+A helyén lebeg. Koppintásra szétcsúszik és összeáll, mint elkapáskor, a lencse rándul (a hangjával), és a kamerától elfelé elszalad a fák között
+kanyarogva, megáll, majd ugyanazon az úton visszajön a helyére (a játék elem-nézőjének útja: `Gallery.fleePath`, `Gallery.Flee`). Menekülés közben
+szól a zúgása (a kamera a fül; a zene néma). Ehhez a játéknak a `Gallery.fleePath`-ot tartalmazó változata kell (a repó `game/` mappájában ez van).

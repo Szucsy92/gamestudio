@@ -9,8 +9,8 @@ on:
   workflow_dispatch:
     inputs:
       game_ref:
-        description: "A beépített játék változata (ág, címke vagy commit a Szucsy92/woodland-weave-run repóban)"
-        default: main
+        description: "Üresen a repó game/ mappájában lévő játék épül be; megadva ez a változat a Szucsy92/woodland-weave-run repóból (ág, címke vagy commit)"
+        default: ""
         required: false
   # A játék repója egy új build után ezzel indíthatja (repository_dispatch, event_type: game-updated): a stúdió az új játékkal épül újra.
   repository_dispatch:
@@ -18,7 +18,8 @@ on:
 
 env:
   GAME_REPO: Szucsy92/woodland-weave-run
-  GAME_REF: ${{ github.event.inputs.game_ref || github.event.client_payload.ref || 'main' }}
+  # Üresen a repóban lévő játék (game/ mappa) az alap; megadva (kézi indítás vagy a játék repójából jövő jelzés) az a változat a GitHubról.
+  GAME_REF: ${{ github.event.inputs.game_ref || github.event.client_payload.ref || '' }}
 
 # Alapból csak olvasás; írási jog csak a kiadást készítő lépésnek van.
 permissions:
@@ -55,7 +56,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
-        with: { repository: "${{ env.GAME_REPO }}", ref: "${{ env.GAME_REF }}", path: game }
+        if: env.GAME_REF != ''
+        with: { repository: "${{ env.GAME_REPO }}", ref: "${{ env.GAME_REF }}", path: game-remote }
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 17 }
       - uses: gradle/actions/setup-gradle@v4
@@ -76,7 +78,13 @@ jobs:
           printf '%s' "$KS_BASE64" | base64 -d > "$KS_FILE"
           export KS_FILE KS_PASSWORD
           echo "KS_FILE=$KS_FILE" >> "$GITHUB_ENV"
-          export GAME_DIR="$GITHUB_WORKSPACE/game" GAME_SHA="$(git -C "$GITHUB_WORKSPACE/game" rev-parse HEAD)"
+          if [ -d "$GITHUB_WORKSPACE/game-remote" ]; then
+            export GAME_DIR="$GITHUB_WORKSPACE/game-remote" GAME_SHA="$(git -C "$GITHUB_WORKSPACE/game-remote" rev-parse HEAD)"
+            echo "::notice::Beépített játék: ${{ env.GAME_REPO }}@${{ env.GAME_REF }} ($GAME_SHA)"
+          else
+            export GAME_DIR="$GITHUB_WORKSPACE/game" GAME_SHA=""
+            echo "::notice::Beépített játék: a repó game/ mappája ($(cat "$GAME_DIR/VERSION" 2>/dev/null))"
+          fi
           bash tools/build-with-game.sh :app:compileReleaseKotlin :app:assembleRelease
           cp app/build/outputs/apk/release/app-release.apk "../out/game-studio-${BUILD_STAMP}.apk"
 

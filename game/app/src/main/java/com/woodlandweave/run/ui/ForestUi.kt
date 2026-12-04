@@ -1,0 +1,919 @@
+package com.woodlandweave.run.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterExitState
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.*
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.core.content.pm.PackageInfoCompat
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import com.woodlandweave.run.GameEngine
+import com.woodlandweave.run.UiState
+import com.woodlandweave.run.data.DEFAULT_DAY_GATES
+import com.woodlandweave.run.data.Settings
+import com.woodlandweave.run.gl.FX_MAX
+import com.woodlandweave.run.gl.FX_MIN
+import com.woodlandweave.run.gl.FX_NEUTRAL
+import com.woodlandweave.run.gl.GlassState
+import com.woodlandweave.run.gl.GameView
+import com.woodlandweave.run.sim.*
+import com.woodlandweave.run.update.UpdateController
+import com.woodlandweave.run.update.UpdateState
+import com.woodlandweave.run.update.describeUpdateEvent
+import kotlinx.coroutines.delay
+import kotlin.math.abs
+import kotlin.math.exp
+
+// The forest palette and glass look from styles.css.
+// oklch(0.94 .004 290), oklch(0.77 .015 290), oklch(0.36 .009 290 / .3), oklch(0.87 .01 290 / .2)
+private val TextC = Color(0xFFEBEBEE)
+private val Muted = Color(0xFFB4B3BD)
+private val GlassC = Color(0x4D3D3C42)   // only used when no GL backdrop is available
+private val Edge = Color(0x33D4D3DA)
+private val Lit = Color(0x1AFFFFFF)
+private val ChipEdge = Color(0x66FFFFFF)   // the frame of a chosen value
+
+/** The effect pass blurs the picture behind the glass panels; panels report where they are through this. */
+private val LocalGlass = staticCompositionLocalOf<GlassState?> { null }
+
+class Actions(
+    val setSound: (Boolean) -> Unit,
+    val setHaptics: (Boolean) -> Unit,
+    val setTouch: (Boolean) -> Unit,
+    val setAnyOrientation: (Boolean) -> Unit,
+    val setDifficulty: (Difficulty) -> Unit,
+    val setMode: (GameMode) -> Unit,
+    val setMood: (ForestMood) -> Unit,
+    val setChristmas: (ChristmasMode) -> Unit,
+    val setTimeOfDay: (Float) -> Unit,
+    val setFx: (String, Float) -> Unit,
+    val setDev: (String, Float) -> Unit,
+    val audioStatus: () -> String,
+    val setRunLog: (Boolean) -> Unit,
+    val runLogInfo: () -> String,
+    val saveRunLog: () -> Unit,
+    val clearRunLog: () -> Unit,
+    val finish: () -> Unit,
+    /** Opens the element viewer (developer settings, bottom tab). */
+    val openGallery: () -> Unit,
+)
+
+@Composable
+fun ForestApp(engine: GameEngine, gameView: GameView, actions: Actions, updates: UpdateController) {
+    val ui by engine.ui.collectAsState()
+    val density = LocalDensity.current.density
+    var settingsOpen by remember { mutableStateOf(false) }
+    var fxDrag by remember { mutableStateOf<FxDrag?>(null) }
+    val settingsNow by rememberUpdatedState(settingsOpen)
+    val uiNow by rememberUpdatedState(ui)
+    val s = ui.settings
+    val running = ui.phase == Phase.AWAKENING || ui.phase == Phase.RUNNING
+    val menu = ui.phase == Phase.MENU || ui.phase == Phase.FALLEN
+    val paused = ui.pause == PauseState.PAUSED
+    val inGallery = ui.gallery != null   // the element viewer: just the picture and its buttons
+
+    BackHandler {
+        when {
+            ui.gallery != null -> engine.galleryOpen(null)
+            settingsOpen -> settingsOpen = false
+            running && ui.pause == PauseState.NONE -> engine.pause()
+            paused -> engine.resume()
+            else -> actions.finish()
+        }
+    }
+
+    MaterialTheme(colorScheme = darkColorScheme(primary = TextC, surface = Color(0xFF101A2C), onSurface = TextC)) {
+      CompositionLocalProvider(LocalGlass provides engine.glass) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .onSizeChanged { engine.glass.rootWidthDp = it.width / density; engine.glass.rootHeightDp = it.height / density }
+                .background(Color(0xFF282828))
+                // Same touch model as the web build: hold the left / right half to steer; in the menu a tap
+                // starts the run and a horizontal drag looks around. Anything a button handled is ignored.
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = true, pass = PointerEventPass.Final)
+                        if (uiNow.gallery != null) return@awaitEachGesture
+                        val look = uiNow.phase == Phase.MENU || uiNow.phase == Phase.FALLEN || uiNow.pause == PauseState.PAUSED
+                        val startX = down.position.x
+                        var moved = false
+                        fun apply(x: Float) {
+                            if (look) {
+                                val dx = x - startX
+                                if (abs(dx) > 8f) moved = true
+                                engine.touch = (-dx / 90f).coerceIn(-1f, 1f).toDouble()
+                            } else if (uiNow.pause == PauseState.NONE) {
+                                engine.touch = if (x < size.width / 2f) -1.0 else 1.0
+                            }
+                        }
+                        apply(down.position.x)
+                        while (true) {
+                            val ev = awaitPointerEvent(PointerEventPass.Final)
+                            val c = ev.changes.firstOrNull() ?: break
+                            if (!c.pressed) break
+                            apply(c.position.x)
+                        }
+                        engine.touch = 0.0
+                        if (look && !moved && uiNow.phase.let { it == Phase.MENU || it == Phase.FALLEN } && uiNow.pause == PauseState.NONE && !settingsNow) engine.start()
+                    }
+                },
+        ) {
+            AndroidView(factory = { gameView }, modifier = Modifier.fillMaxSize())
+
+            val power = ui.power ?: ui.leavingPower
+            if (power != null) PowerFrame(power, active = ui.power != null)
+
+            if (!inGallery && (running || ui.phase == Phase.FALLING)) Hud(ui)
+            if (!inGallery && running && ui.pause == PauseState.NONE && ui.settings.mode == GameMode.FOLLOW) OrbCompass(engine)
+            if (!inGallery && running && ui.pause == PauseState.NONE) PauseButton(onClick = engine::pause)
+            val panel = when { inGallery -> null; settingsOpen -> PanelKind.SETTINGS; menu -> PanelKind.MENU; paused -> PanelKind.PAUSE; else -> null }
+            PanelHost(
+                panel, ui, actions, updates, fxDrag, { fxDrag = it },
+                onSettings = { settingsOpen = true }, onCloseSettings = { settingsOpen = false },
+                onResume = engine::resume, onExit = { settingsOpen = false; engine.exitToMenu() },
+            )
+            FxReadout(fxDrag)
+            ui.gallery?.let { GalleryOverlay(engine, it) { engine.galleryOpen(null) } }
+        }
+      }
+    }
+}
+
+// ---- glass pieces ------------------------------------------------------------------------------
+
+/** The frosted card. [alpha] fades it (and the GL backdrop blur behind it) in and out; its size follows the content. */
+@Composable
+private fun Glass(alpha: Float, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    val glass = LocalGlass.current
+    val density = LocalDensity.current.density
+    val shape = RoundedCornerShape(10.dp)
+    val alphaNow by rememberUpdatedState(alpha)
+    val bounds = remember { arrayOfNulls<androidx.compose.ui.geometry.Rect>(1) }
+    // The GL pass draws backdrop-filter blur(20px) saturate(70%) and the shadow. The rectangle is handed over straight
+    // from layout, every frame it changes, so the blurred glass keeps up with the border while the card morphs.
+    fun publish() {
+        val b = bounds[0]
+        glass?.set(0, if (b == null) null else GlassState.Panel(b.left / density, b.top / density, b.right / density, b.bottom / density, 20f, .7f, true, alphaNow))
+    }
+    SideEffect { publish() }
+    DisposableEffect(Unit) { onDispose { glass?.set(0, null) } }
+    Column(
+        modifier
+            .graphicsLayer { this.alpha = alpha }
+            .onGloballyPositioned { bounds[0] = it.boundsInRoot(); publish() }
+            .clip(shape)
+            .then(if (glass == null) Modifier.background(GlassC) else Modifier)
+            .border(1.dp, Edge, shape)
+            .padding(horizontal = 18.dp, vertical = 16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        content = content,
+    )
+}
+
+/** A floating readout of the effect being adjusted (the card is nearly invisible meanwhile). */
+@Composable
+private fun FxReadout(drag: FxDrag?) {
+    var last by remember { mutableStateOf(FxDrag("", 0f)) }
+    SideEffect { if (drag != null) last = drag }
+    val a by animateFloatAsState(if (drag != null) 1f else 0f, tween(if (drag != null) 120 else 300), label = "readout")
+    if (a <= 0.01f) return
+    val shape = RoundedCornerShape(10.dp)
+    Box(Modifier.fillMaxSize().safeDrawingPadding().padding(bottom = 28.dp), contentAlignment = Alignment.BottomCenter) {
+        Column(
+            Modifier.graphicsLayer { alpha = a }.clip(shape).background(Color(0xB30E0E14)).border(1.dp, Edge, shape).padding(horizontal = 18.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text("${last.label}   ${fxWord(last.value)}", color = TextC, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            Spacer(Modifier.height(7.dp))
+            Box(Modifier.width(170.dp).height(3.dp).background(Edge)) {
+                val amount = (last.value / 100f).coerceIn(-1f, 1f)
+                Box(Modifier.fillMaxHeight().fillMaxWidth(abs(amount)).align(if (amount < 0f) Alignment.CenterStart else Alignment.CenterEnd).background(TextC))
+            }
+        }
+    }
+}
+
+/** What the player is dragging in the graphics fine-tuning right now. */
+private data class FxDrag(val label: String, val value: Float)
+
+private enum class PanelKind { MENU, PAUSE, SETTINGS }
+
+/**
+ * One card for the menu, the pause menu and the settings. Switching between them morphs the card (its size glides to
+ * the new content, an accordion), while the old content blurs and fades out and the new one blurs in.
+ */
+@Composable
+private fun PanelHost(
+    kind: PanelKind?, ui: UiState, a: Actions, updates: UpdateController, fxDrag: FxDrag?, onFxDrag: (FxDrag?) -> Unit,
+    onSettings: () -> Unit, onCloseSettings: () -> Unit, onResume: () -> Unit, onExit: () -> Unit,
+) {
+    val ease = CubicBezierEasing(.25f, .1f, .25f, 1f)
+    val arrive = remember { Animatable(0f) }
+    LaunchedEffect(kind != null) { arrive.animateTo(if (kind != null) 1f else 0f, tween(if (kind != null) 700 else 260, easing = ease)) }
+    // While the card fades out, keep showing what it last held.
+    var last by remember { mutableStateOf(PanelKind.MENU) }
+    SideEffect { if (kind != null) last = kind }
+    val target = kind ?: last
+    if (kind == null && arrive.value <= 0.002f) return
+    val noRipple = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    // While an effect slider is being dragged the card all but disappears, so the picture can be judged.
+    val dim by animateFloatAsState(if (fxDrag != null && kind == PanelKind.SETTINGS) .07f else 1f, tween(if (fxDrag != null) 140 else 380, easing = FastOutSlowInEasing), label = "dim")
+    Box(
+        Modifier.fillMaxSize().safeDrawingPadding().padding(18.dp)
+            .then(if (kind == PanelKind.SETTINGS) Modifier.clickable(indication = null, interactionSource = noRipple, onClick = onCloseSettings) else Modifier),
+        contentAlignment = Alignment.Center,
+    ) {
+        Glass(
+            arrive.value * dim,
+            // Taps inside the settings must not reach the "tap outside to close" layer.
+            if (target == PanelKind.SETTINGS) Modifier.clickable(indication = null, interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }) {} else Modifier,
+        ) {
+            AnimatedContent(
+                targetState = target,
+                transitionSpec = {
+                    (fadeIn(tween(280, delayMillis = 140)) togetherWith fadeOut(tween(170)))
+                        .using(SizeTransform(clip = false) { _, _ -> tween(420, easing = FastOutSlowInEasing) })
+                },
+                label = "panel",
+            ) { k ->
+                val blurRadius by transition.animateDp(label = "blur", transitionSpec = { tween(320) }) { if (it == EnterExitState.Visible) 0.dp else 14.dp }
+                Box(Modifier.blur(blurRadius, BlurredEdgeTreatment.Unbounded)) {
+                    when (k) {
+                        PanelKind.MENU -> MenuContent(ui, a, updates, onSettings)
+                        PanelKind.PAUSE -> PauseContent(onResume, onSettings, onExit)
+                        PanelKind.SETTINGS -> SettingsContent(ui, a, onCloseSettings, onFxDrag)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Title(text: String) {
+    val density = LocalDensity.current.density
+    // .forest-title::before / ::after: a purple and a green copy that flicker sideways for a moment every 3.4 s.
+    val clock = rememberInfiniteTransition(label = "glitch").animateFloat(
+        initialValue = 0f, targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(3400, easing = LinearEasing)), label = "t",
+    )
+    Box {
+        Text(text, color = TextC, fontSize = 18.sp, fontWeight = FontWeight.Medium, letterSpacing = 1.44.sp)
+        Text(
+            text, color = Color(0xFF883CDB), fontSize = 18.sp, fontWeight = FontWeight.Medium, letterSpacing = 1.44.sp,
+            modifier = Modifier.graphicsLayer {
+                val t = clock.value
+                alpha = if (t < .89f) 0f else if (t < .92f) .85f else if (t < .95f) .6f else 0f
+                translationX = (if (t < .89f) 0f else if (t < .92f) 2f else if (t < .95f) -2f else 0f) * density
+            },
+        )
+        Text(
+            text, color = Color(0xFF24D975), fontSize = 18.sp, fontWeight = FontWeight.Medium, letterSpacing = 1.44.sp,
+            modifier = Modifier.graphicsLayer {
+                val t = clock.value
+                alpha = if (t < .90f) 0f else if (t < .93f) .8f else if (t < .96f) .55f else 0f
+                translationX = (if (t < .90f) 0f else if (t < .93f) -2f else if (t < .96f) 2f else 0f) * density
+            },
+        )
+    }
+}
+
+@Composable
+private fun IconBtn(label: String, onClick: () -> Unit) {
+    Box(Modifier.size(34.dp).clip(RoundedCornerShape(8.dp)).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
+        Text(label, color = Muted, fontSize = 16.sp)
+    }
+}
+
+@Composable
+private fun Hud(ui: UiState) {
+    val density = LocalDensity.current.density
+    // text-shadow: 0 1px 14px oklch(0.1 0.01 290 / 0.6)
+    val shadow = Shadow(Color(0x99030306), Offset(0f, density), 14f * density)
+    val big = TextStyle(shadow = shadow, fontFeatureSettings = "tnum")
+    val small = TextStyle(shadow = shadow)
+    Box(Modifier.fillMaxSize().safeDrawingPadding().padding(top = 4.dp)) {
+        Row(Modifier.align(Alignment.TopCenter), verticalAlignment = Alignment.Bottom) {
+            Text("${ui.distance}", color = TextC, fontSize = 26.sp, fontWeight = FontWeight.Light, letterSpacing = 1.04.sp, style = big)
+            Text("m", color = Muted, fontSize = 12.sp, modifier = Modifier.padding(start = 4.dp, bottom = 4.dp), style = small)
+            ui.secretCount?.let {
+                val best = if (ui.bestSecrets > 0) " · best ${ui.bestSecrets}" else ""
+                Text(" · $it ${if (it == 1) "secret" else "secrets"}$best", color = Muted, fontSize = 12.sp, modifier = Modifier.padding(start = 4.dp, bottom = 4.dp), style = small)
+            }
+            // Follow mode: the catches of this run and of all runs, always shown
+            ui.catchCount?.let {
+                Text(" · $it ${if (it == 1) "catch" else "catches"} · ${ui.totalCatches} total", color = Color(0xFFFFE81A), fontSize = 12.sp, modifier = Modifier.padding(start = 4.dp, bottom = 4.dp), style = small)
+            }
+        }
+    }
+}
+
+/**
+ * Follow mode: a red glow on the screen's edge points to the orb like a compass, and slides round the screen with the orb's bearing
+ * (forward is up): along the top while it is ahead, down the left or right edge when it is beside you, into the bottom corner when it
+ * is behind-left / behind-right and along the bottom when it is straight behind. It shows when the orb is out of the picture; fainter,
+ * along the top edge, also when the orb is in view but far (nearly lost). Stronger the nearer the orb is to being lost (FOLLOW_FAIL).
+ */
+@Composable
+private fun OrbCompass(engine: GameEngine) {
+    var on by remember { mutableStateOf(false) }
+    var bearing by remember { mutableStateOf(0f) }
+    var gap by remember { mutableStateOf(0f) }
+    LaunchedEffect(engine) {
+        var last = 0L
+        var wasOn = false
+        while (true) {
+            withFrameNanos { now ->
+                val dt = if (last == 0L) 0f else ((now - last) / 1e9f).coerceAtMost(0.1f)
+                last = now
+                val live = engine.orbHintOn
+                val raw = engine.orbBearing.toFloat()
+                if (!live || !wasOn) bearing = raw
+                else {
+                    // Smoothed along the shortest way round, so it never jumps when the orb passes straight behind.
+                    var d = raw - bearing
+                    while (d > kotlin.math.PI.toFloat()) d -= 2f * kotlin.math.PI.toFloat()
+                    while (d < -kotlin.math.PI.toFloat()) d += 2f * kotlin.math.PI.toFloat()
+                    bearing += d * minOf(1f, dt * 12f)
+                }
+                wasOn = live
+                on = live; gap = engine.orbGap.toFloat()
+            }
+        }
+    }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val aspect = maxWidth.value / maxHeight.value
+        // The renderer's field of view is 72 degrees vertical: the half-angle across the screen follows from the aspect ratio.
+        val halfH = kotlin.math.atan(kotlin.math.tan(Math.toRadians(36.0)) * aspect).toFloat()
+        val beyond = abs(bearing) - halfH                       // rad past the screen edge (< 0: still in view)
+        val off = if (on) ((beyond + 0.12f) / 0.35f).coerceIn(0f, 1f) else 0f
+        val danger = ((gap - FOLLOW_GAP.toFloat()) / (FOLLOW_FAIL.toFloat() - FOLLOW_GAP.toFloat())).coerceIn(0f, 1f)
+        val warnFrom = FOLLOW_GAP.toFloat() + 9f     // where the orb is already slowing for the runner (see stepFollowOrb); full strength at the point it is lost
+        val warn = if (on) ((gap - warnFrom) / (FOLLOW_FAIL.toFloat() - warnFrom)).coerceIn(0f, 1f) * 0.75f else 0f   // in view but far: a marker on the top edge
+        val target = maxOf(off * (0.75f + 0.25f * danger), warn * (1f - off))
+        val glow by animateFloatAsState(target, tween(140), label = "orbGlow")
+        Box(Modifier.fillMaxSize().drawBehind {
+            if (glow > 0.01f) orbGlow(glow, bearing, halfH)
+        })
+    }
+}
+
+/**
+ * One soft red glow centred on the screen's outline, where the orb's bearing points: its place runs round the left half of the outline
+ * (top centre, top-left corner, left middle, bottom-left corner, bottom centre) and is mirrored for the right. It is stretched along the
+ * edge it sits on and round in the corners, so it fills a corner when the orb is diagonal. [alpha] 0..1.
+ */
+private fun DrawScope.orbGlow(alpha: Float, bearing: Float, halfH: Float) {
+    val w = size.width; val h = size.height
+    val b = abs(bearing)
+    val pi = kotlin.math.PI.toFloat()
+    val b1 = 0.6f * halfH      // ahead and a little to the side: top edge up to the corner
+    val b3 = 2.356f            // 135 degrees: behind-left / behind-right is the bottom corner
+    var x: Float
+    val y: Float
+    when {
+        b <= b1 -> { x = w / 2f - (w / 2f) * (b / b1); y = 0f }                                   // top centre -> top-left corner
+        b <= halfH -> { x = 0f; y = (h / 2f) * ((b - b1) / (halfH - b1)) }                        // corner -> left middle (the edge of the view)
+        b <= b3 -> { x = 0f; y = h / 2f + (h / 2f) * ((b - halfH) / (b3 - halfH)) }               // left middle -> bottom-left corner
+        else -> { x = (w / 2f) * ((b - b3) / (pi - b3)); y = h }                                  // bottom-left corner -> bottom centre
+    }
+    if (bearing < 0f) x = w - x
+    val toSide = minOf(x, w - x)
+    val toTop = minOf(y, h - y)
+    var sx = 1f
+    var sy = 1f
+    if (toSide < toTop) sy = 1f + 1.4f * (toTop / (0.25f * h)).coerceIn(0f, 1f)   // on a side edge: stretched up and down
+    else sx = 1f + 1.4f * (toSide / (0.25f * w)).coerceIn(0f, 1f)                 // on the top or bottom: stretched across
+    val r = 0.5f * h
+    val c = Offset(x, y)
+    val red = Color(0xFFFF3B30)
+    withTransform({ scale(sx, sy, c) }) {
+        // A wide soft body and a tighter, brighter core on the edge itself.
+        drawCircle(
+            Brush.radialGradient(
+                0f to red.copy(alpha = .75f * alpha), .3f to red.copy(alpha = .45f * alpha),
+                .65f to red.copy(alpha = .18f * alpha), 1f to Color.Transparent,
+                center = c, radius = r,
+            ),
+            radius = r, center = c,
+        )
+        drawCircle(
+            Brush.radialGradient(
+                0f to Color(0xFFFF8A80).copy(alpha = .65f * alpha), 1f to Color.Transparent,
+                center = c, radius = r * 0.3f,
+            ),
+            radius = r * 0.3f, center = c,
+        )
+    }
+}
+
+@Composable
+private fun PauseButton(onClick: () -> Unit) {
+    val glass = LocalGlass.current
+    val density = LocalDensity.current.density
+    var bounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+    val b = bounds
+    SideEffect {
+        // .forest-pause: backdrop-filter: blur(8px), opacity .45 (the GL pass applies both).
+        glass?.set(1, if (b == null) null else GlassState.Panel(b.left / density, b.top / density, b.right / density, b.bottom / density, 8f, 1f, false, .45f))
+    }
+    DisposableEffect(Unit) { onDispose { glass?.set(1, null) } }
+    Box(Modifier.fillMaxSize().safeDrawingPadding().padding(start = 12.dp, top = 6.dp)) {
+        Box(
+            Modifier.align(Alignment.TopStart).size(40.dp).alpha(.45f)
+                .onGloballyPositioned { bounds = it.boundsInRoot() }
+                .clip(RoundedCornerShape(10.dp))
+                .then(if (glass == null) Modifier.background(GlassC) else Modifier)
+                .border(1.dp, Edge, RoundedCornerShape(10.dp)).clickable(onClick = onClick),
+            contentAlignment = Alignment.Center,
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                repeat(2) { Box(Modifier.size(width = 4.dp, height = 15.dp).clip(RoundedCornerShape(1.dp)).background(TextC)) }
+            }
+        }
+    }
+}
+
+/**
+ * Every power-up: the same frame glowing inward from the screen outline (a flare on pickup that settles into a soft
+ * pulse) plus a faint veil in the power-up's colour. Mirrors .forest-power-glow / .forest-power-veil.
+ */
+@Composable
+private fun PowerFrame(type: PowerUpType, active: Boolean) {
+    val c = when (type) { PowerUpType.FREEZER -> Color(0xFF2B6CFF); PowerUpType.GHOST -> Color(0xFF2EE88A); PowerUpType.SHOCKWAVE -> Color(0xFFB04DFF); PowerUpType.BOOST -> Color(0xFFFFE81A) }
+    val density = LocalDensity.current.density
+    val entry = remember { Animatable(0f) }
+    val pulse = remember { Animatable(.55f) }
+    val veilIn = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { veilIn.animateTo(1f, tween(600, easing = LinearOutSlowInEasing)) }
+    LaunchedEffect(active, type) {
+        if (active) {
+            entry.snapTo(0f)
+            entry.animateTo(1f, tween(700, easing = LinearOutSlowInEasing))
+            pulse.snapTo(.55f)
+            while (true) {
+                pulse.animateTo(1f, tween(1700, easing = FastOutSlowInEasing))
+                pulse.animateTo(.55f, tween(1700, easing = FastOutSlowInEasing))
+            }
+        }
+    }
+    // The ending is a slow, even fade for frame and veil alike.
+    val fade by animateFloatAsState(if (active) 1f else 0f, tween(if (active) 0 else 1100, easing = FastOutSlowInEasing), label = "fade")
+    Box(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize().graphicsLayer { alpha = veilIn.value * fade }.background(c.copy(alpha = .10f)))
+        Box(
+            Modifier.fillMaxSize()
+                .graphicsLayer {
+                    val e = entry.value
+                    // forest-power-in: 0% (0, scale 1.14) -> 30% (1, scale 1) -> 100% (.55), then the pulse.
+                    val a = if (e < 1f) (if (e < .3f) e / .3f else 1f - (e - .3f) / .7f * .45f) else pulse.value
+                    alpha = a * fade
+                    val sc = if (e < .3f) 1.14f - .14f * (e / .3f) else 1f
+                    scaleX = sc; scaleY = sc
+                }
+                .drawBehind { frameGlow(c, density) },
+        )
+    }
+}
+
+private fun erf(x: Float): Float {
+    val t = 1f / (1f + 0.3275911f * abs(x))
+    val y = 1f - (((((1.061405429f * t - 1.453152027f) * t) + 1.421413741f) * t - 0.284496736f) * t + 0.254829592f) * t * exp(-x * x)
+    return if (x >= 0f) y else -y
+}
+private fun phi(x: Float) = 0.5f * (1f + erf(x / 1.41421356f))
+
+/** box-shadow: inset 0 0 90px 18px (colour @ 38%), inset 0 0 6px 1px (white @ 45%): a soft frame from the edges. */
+private fun DrawScope.frameGlow(c: Color, d: Float) {
+    fun bands(reachDp: Float, dists: FloatArray, alphaAt: (Float) -> Float, color: Color) {
+        val reach = reachDp * d
+        val stops = Array(dists.size) { i -> (dists[i] / reachDp) to color.copy(alpha = alphaAt(dists[i]).coerceIn(0f, 1f)) }
+        drawRect(Brush.verticalGradient(*stops, startY = 0f, endY = reach), Offset(0f, 0f), Size(size.width, reach))
+        drawRect(Brush.verticalGradient(*stops, startY = size.height, endY = size.height - reach), Offset(0f, size.height - reach), Size(size.width, reach))
+        drawRect(Brush.horizontalGradient(*stops, startX = 0f, endX = reach), Offset(0f, 0f), Size(reach, size.height))
+        drawRect(Brush.horizontalGradient(*stops, startX = size.width, endX = size.width - reach), Offset(size.width - reach, 0f), Size(reach, size.height))
+    }
+    bands(165f, floatArrayOf(0f, 12f, 24f, 40f, 60f, 80f, 105f, 135f, 165f), { x -> .38f * (1f - phi((x - 18f) / 45f)) }, c)
+    bands(14f, floatArrayOf(0f, 1f, 2f, 3.5f, 5f, 7f, 10f, 14f), { x -> .45f * (1f - phi((x - 1f) / 3f)) }, Color.White)
+}
+
+@Composable
+private fun MenuContent(ui: UiState, a: Actions, updates: UpdateController, onSettings: () -> Unit) {
+    val s = ui.settings
+    // Wide enough for the four game modes side by side (it was 264.dp for three).
+    Column(Modifier.widthIn(max = 344.dp).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { Title(if (ui.phase == Phase.FALLEN) "tap and run again!" else "tap and run!") }
+            IconBtn("⚙", onSettings)
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            Score("Last", s.last, Modifier.weight(1f))
+            Score("Best", s.best, Modifier.weight(1f))
+        }
+        UpdateBanner(updates)
+        Spacer(Modifier.height(12.dp))
+        // The four game modes live here, right where a run starts.
+        Seg(listOf(GameMode.CLASSIC to "Classic", GameMode.SURVIVE to "Survive", GameMode.FOLLOW to "Follow", GameMode.FREEROAM to "Freeroam"), s.mode, a.setMode, fill = true)
+        // The difficulty sits right under the modes: three buttons as wide as the four above (3/4 of the row), centred beneath them.
+        Spacer(Modifier.height(8.dp))
+        Seg(listOf(Difficulty.EASY to "Easy", Difficulty.NORMAL to "Normal", Difficulty.HARD to "Hard"), s.difficulty, a.setDifficulty, fill = true, widthFraction = 0.75f)
+    }
+}
+
+@Composable
+private fun Score(label: String, value: Int, modifier: Modifier) {
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(label, color = Muted, fontSize = 10.sp)
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text("$value", color = TextC, fontSize = 24.sp, fontWeight = FontWeight.Light)
+            Text("m", color = Muted, fontSize = 11.sp, modifier = Modifier.padding(start = 4.dp, bottom = 3.dp))
+        }
+    }
+}
+
+@Composable
+private fun PauseContent(onResume: () -> Unit, onSettings: () -> Unit, onExit: () -> Unit) {
+    Row(Modifier.widthIn(max = 264.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.weight(1f).heightIn(min = 44.dp).clip(RoundedCornerShape(8.dp)).clickable(onClick = onResume).padding(horizontal = 6.dp), contentAlignment = Alignment.CenterStart) { Title("resume") }
+        Row(Modifier.padding(start = 10.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) { IconBtn("⚙", onSettings); IconBtn("✕", onExit) }
+    }
+}
+
+// ---- settings ----------------------------------------------------------------------------------
+
+@Composable
+private fun SettingsContent(ui: UiState, a: Actions, onClose: () -> Unit, onFxDrag: (FxDrag?) -> Unit) {
+    val s = ui.settings
+    // Developer settings stay hidden until the version number at the bottom has been tapped five times.
+    var devOpen by rememberSaveable { mutableStateOf(false) }
+    val scroll = rememberScrollState()
+    LaunchedEffect(devOpen) { if (devOpen) { delay(360); scroll.animateScrollTo(scroll.maxValue) } }   // after the list has grown
+    Column(Modifier.widthIn(max = 320.dp).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.fillMaxWidth()) {
+            Box(Modifier.align(Alignment.CenterStart)) { IconBtn("←", onClose) }
+            Text("Settings", color = Muted, fontSize = 11.sp, letterSpacing = 1.sp, fontWeight = FontWeight.Medium, modifier = Modifier.align(Alignment.Center))
+        }
+        Spacer(Modifier.height(4.dp))
+        Column(
+            Modifier.heightIn(max = 340.dp)
+                // mask-image: the list fades out over 26px at both ends.
+                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                .drawWithContent {
+                    drawContent()
+                    val f = (26.dp.toPx() / size.height).coerceIn(0f, .5f)
+                    drawRect(
+                        Brush.verticalGradient(0f to Color.Transparent, f to Color.Black, (1f - f) to Color.Black, 1f to Color.Transparent),
+                        blendMode = BlendMode.DstIn,
+                    )
+                }
+                .verticalScroll(scroll),
+        ) {
+            // Rows that open or close (the graphics fine-tuning) glide the list's height like an accordion.
+            Column(Modifier.fillMaxWidth().animateContentSize(tween(320, easing = FastOutSlowInEasing))) {
+                TimeOfDayRow(s, a)                  // Forest: the time-of-day slider and Auto
+                GraphicsBlock(s, a, onFxDrag)
+                SettingRow("Controls") { Seg(listOf(false to "Tilt", true to "Touch"), s.touch, a.setTouch) }
+                // What the audio layer believes right now (system music volume, in-app switch, whether a stream exists).
+                val audioInfo by produceState("", a) { while (true) { value = a.audioStatus(); delay(500) } }
+                SettingRow("Audio", hint = audioInfo.ifEmpty { null }) { OnOff(s.sound, a.setSound) }
+                SettingRow("Haptics") { OnOff(s.haptics, a.setHaptics) }
+                VersionLine(onFiveTaps = { devOpen = true })
+                if (devOpen) DeveloperBlock(s, a)
+            }
+        }
+    }
+}
+
+/** The app's version at the very bottom of the settings. Five quick taps on it open the developer settings. */
+@Composable
+private fun VersionLine(onFiveTaps: () -> Unit) {
+    val ctx = LocalContext.current
+    val text = remember {
+        try {
+            val info = ctx.packageManager.getPackageInfo(ctx.packageName, 0)
+            "Version ${info.versionName} (build ${PackageInfoCompat.getLongVersionCode(info)})"
+        } catch (_: Exception) { "Version" }
+    }
+    var taps by remember { mutableStateOf(0) }
+    var last by remember { mutableStateOf(0L) }
+    Box(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 6.dp), contentAlignment = Alignment.Center) {
+        Text(
+            text, color = TextC, fontSize = 14.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp,
+            modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable {
+                val now = System.currentTimeMillis()
+                taps = if (now - last > 1500) 1 else taps + 1   // the taps must follow each other
+                last = now
+                if (taps >= 5) { taps = 0; onFiveTaps() }
+            }.padding(horizontal = 14.dp, vertical = 8.dp),
+        )
+    }
+}
+
+/** Developer settings (hidden behind the version number): the orientation, how often things occur (100% = as designed), the Xmas mode and the run log. */
+@Composable
+private fun DeveloperBlock(s: Settings, a: Actions) {
+    Column(Modifier.fillMaxWidth()) {
+        Text("Developer settings", color = Muted, fontSize = 11.sp, letterSpacing = 1.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 12.dp))
+        SettingRow("Orientation") { Seg(listOf(false to "Landscape", true to "Any"), s.anyOrientation, a.setAnyOrientation) }
+        Text("Occurrence", color = Muted, fontSize = 11.sp, modifier = Modifier.padding(top = 10.dp, bottom = 2.dp))
+        DevSlider("Freezer", s.dev.freezer) { a.setDev("freezer", it) }
+        DevSlider("Ghost", s.dev.ghost) { a.setDev("ghost", it) }
+        DevSlider("Shockwave", s.dev.shockwave) { a.setDev("shockwave", it) }
+        DevSlider("Boost", s.dev.boost) { a.setDev("boost", it) }
+        DevSlider("Day gates", s.dev.dayGates, max = 1000f) { a.setDev("daygates", it) }
+        DevSlider("Survive gates", s.dev.surviveGates) { a.setDev("survivegates", it) }
+        DevSlider("Black holes", s.dev.blackHoles) { a.setDev("blackholes", it) }
+        DevSlider("Secrets", s.dev.secrets) { a.setDev("secrets", it) }
+        DevSlider("Boost screen effect", s.dev.boostFx, max = 200f) { a.setDev("boostfx", it) }
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+            Text(
+                "Reset to default", color = Muted, fontSize = 11.sp,
+                modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable {
+                    for (k in listOf("freezer", "ghost", "shockwave", "boost", "boostfx", "survivegates", "blackholes", "secrets")) a.setDev(k, 100f)
+                    a.setDev("daygates", DEFAULT_DAY_GATES)
+                }.padding(horizontal = 8.dp, vertical = 6.dp),
+            )
+        }
+        SettingRow("Xmas mode", hint = "Auto: 24-31 December.") {
+            Seg(listOf(ChristmasMode.AUTO to "Auto", ChristmasMode.ON to "On", ChristmasMode.OFF to "Off"), s.christmas, a.setChristmas)
+        }
+        // The diary of every run (with the Follow orb's track and his own way): off by default; switched on, it is saved as a .txt to send in.
+        val logInfo by produceState(a.runLogInfo(), a) { while (true) { value = a.runLogInfo(); delay(1000) } }
+        SettingRow("Run log", hint = if (s.runLog) logInfo else "Off: nothing is recorded.") { OnOff(s.runLog, a.setRunLog) }
+        if (s.runLog) SettingRow("Log file") {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { Pill("Save .txt", false) { a.saveRunLog() }; Pill("Clear", false) { a.clearRunLog() } }
+        }
+        // The last tab: every element of the game on its own, drawn by the game's own shaders (no settings there, only the picture).
+        SettingRow("Elements", hint = "The game's elements one by one, turn them round.") { Pill("Open", false) { a.openGallery() } }
+    }
+}
+
+/** An occurrence slider: 0% = never, 100% = as designed, up to [max] (300% unless given). */
+@Composable
+private fun DevSlider(label: String, value: Float, max: Float = 300f, onChange: (Float) -> Unit) {
+    var drag by remember { mutableStateOf<Float?>(null) }
+    val v = (drag ?: value).coerceIn(0f, max)
+    Row(Modifier.fillMaxWidth().height(38.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, color = TextC, fontSize = 11.sp, modifier = Modifier.width(96.dp))
+        Slider(
+            value = v, onValueChange = { drag = it; onChange(it) }, onValueChangeFinished = { drag = null },
+            valueRange = 0f..max, modifier = Modifier.weight(1f),
+            colors = SliderDefaults.colors(thumbColor = TextC, activeTrackColor = TextC, inactiveTrackColor = Edge),
+        )
+        Text("${v.toInt()}%", color = Muted, fontSize = 10.sp, modifier = Modifier.width(40.dp), textAlign = TextAlign.End)
+    }
+}
+
+/** Graphics: one tap-to-open row that holds three grouped, zero-centred sliders. */
+@Composable
+private fun GraphicsBlock(s: Settings, a: Actions, onDrag: (FxDrag?) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().padding(vertical = 7.dp)) {
+        Spacer(Modifier.height(7.dp))
+        run {
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).clickable { open = !open }.padding(vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text("Graphics", color = TextC, fontSize = 13.sp)
+                Text(if (open) "▴" else "▾", color = Muted, fontSize = 11.sp)
+            }
+            AnimatedVisibility(
+                visible = open,
+                enter = expandVertically(tween(320, easing = FastOutSlowInEasing)) + fadeIn(tween(320)),
+                exit = shrinkVertically(tween(260, easing = FastOutSlowInEasing)) + fadeOut(tween(160)),
+            ) {
+                Column(Modifier.fillMaxWidth()) {
+                    // The slider follows the contrast; the bloom rides along (it tops out at High, 150%, like everything else).
+                    FxSlider("Image & contrast", fxOffset(s.fx.tone, s.fx.tone), onDrag) { value ->
+                        val strength = fxStrength(value)
+                        a.setFx("bloom", strength); a.setFx("tone", strength)
+                    }
+                    FxSlider("Light & atmosphere", fxOffset(s.fx.shadows, s.fx.shafts), onDrag) { value ->
+                        val strength = fxStrength(value)
+                        a.setFx("shadows", strength); a.setFx("shafts", strength)
+                    }
+                    FxSlider("DOF & motion blur", fxOffset(s.fx.dof, s.fx.motion), onDrag) { value ->
+                        val strength = fxStrength(value)
+                        a.setFx("dof", strength); a.setFx("motion", strength)
+                    }
+                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+                        Text(
+                            "Reset to 0", color = Muted, fontSize = 11.sp,
+                            modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable {
+                                for (k in listOf("bloom", "tone", "shadows", "shafts", "dof", "motion")) a.setFx(k, FX_NEUTRAL)
+                            }.padding(horizontal = 8.dp, vertical = 6.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** The centre (0) is Medium = FX_NEUTRAL (1 x); -100 is Low (FX_MIN, 0.5 x) and +100 is High (FX_MAX, 1.5 x). */
+private fun fxStrength(offset: Float): Float {
+    val o = offset.coerceIn(-100f, 100f) / 100f
+    return FX_NEUTRAL + o * (if (o < 0f) FX_NEUTRAL - FX_MIN else FX_MAX - FX_NEUTRAL)
+}
+private fun fxOffset(first: Float, second: Float): Float {
+    val d = (first + second) * .5f - FX_NEUTRAL
+    return (d / (if (d < 0f) FX_NEUTRAL - FX_MIN else FX_MAX - FX_NEUTRAL) * 100f).coerceIn(-100f, 100f)
+}
+/** The ends and the centre pull the thumb in, so Low, Medium and High are easy to hit. */
+private fun fxSnap(raw: Float): Float = when {
+    raw <= -94f -> -100f
+    raw >= 94f -> 100f
+    abs(raw) < 7f -> 0f
+    else -> raw
+}
+private fun fxWord(v: Float): String = when {
+    v <= -99f -> "Low"
+    v >= 99f -> "High"
+    v.toInt() == 0 -> "Medium"
+    v > 0f -> "+${v.toInt()}%"
+    else -> "${v.toInt()}%"
+}
+
+@Composable
+private fun FxSlider(label: String, value: Float, onDrag: (FxDrag?) -> Unit, onChange: (Float) -> Unit) {
+    var drag by remember { mutableStateOf<Float?>(null) }
+    DisposableEffect(Unit) { onDispose { onDrag(null) } }
+    val v = (drag ?: value).coerceIn(-100f, 100f)
+    Row(Modifier.fillMaxWidth().height(38.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, color = TextC, fontSize = 11.sp, modifier = Modifier.width(112.dp))
+        Box(Modifier.weight(1f).height(34.dp).drawBehind {
+            val x = size.width * .5f
+            drawLine(Muted.copy(alpha = .9f), Offset(x, size.height * .5f - 4.dp.toPx()), Offset(x, size.height * .5f + 4.dp.toPx()), strokeWidth = 2.dp.toPx())
+        }, contentAlignment = Alignment.Center) {
+            Slider(
+                value = v, onValueChange = { raw -> val s = fxSnap(raw); drag = s; onChange(s); onDrag(FxDrag(label, s)) }, onValueChangeFinished = { drag = null; onDrag(null) },
+                valueRange = -100f..100f, modifier = Modifier.fillMaxWidth(),
+                colors = SliderDefaults.colors(thumbColor = TextC, activeTrackColor = TextC, inactiveTrackColor = Edge),
+            )
+        }
+        Text(fxWord(v), color = Muted, fontSize = 10.sp, modifier = Modifier.width(50.dp), textAlign = TextAlign.End)
+    }
+}
+
+/** Time of day: a slider through night, dawn, day and dusk, with Auto (follow the clock) as a button beside it. */
+@Composable
+private fun TimeOfDayRow(s: Settings, a: Actions) {
+    val auto = s.mood == ForestMood.AUTO
+    var drag by remember { mutableStateOf<Float?>(null) }
+    var clockPos by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(auto) {
+        while (auto) {
+            val now = java.util.Calendar.getInstance()
+            clockPos = cyclePos(now.get(java.util.Calendar.HOUR_OF_DAY) + now.get(java.util.Calendar.MINUTE) / 60.0).toFloat()
+            kotlinx.coroutines.delay(1000L)
+        }
+    }
+    val v = drag ?: if (auto) clockPos else s.timeOfDay
+    Column(Modifier.fillMaxWidth().padding(vertical = 7.dp)) {
+        Spacer(Modifier.height(7.dp))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("Forest", color = TextC, fontSize = 13.sp)
+            Pill("Auto", auto) { a.setMood(ForestMood.AUTO) }
+        }
+        Slider(
+            value = v,
+            onValueChange = {
+                drag = it
+                // Apply every pointer movement immediately so the rendered forest previews the exact position.
+                a.setTimeOfDay(it)
+            },
+            onValueChangeFinished = { drag = null },
+            valueRange = 0f..1f, modifier = Modifier.fillMaxWidth(),
+            colors = SliderDefaults.colors(thumbColor = Color(0xFFFFC477), activeTrackColor = Color(0xFFFFA64D), inactiveTrackColor = Edge),
+        )
+        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+            for (label in listOf("Night", "Dawn", "Day", "Dusk", "Night")) Text(label, color = Muted, fontSize = 10.sp)
+        }
+    }
+}
+
+@Composable
+private fun SettingRow(label: String, hint: String? = null, control: @Composable () -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 7.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(label, color = TextC, fontSize = 13.sp)
+            control()
+        }
+        if (hint != null) Text(hint, color = Muted.copy(alpha = .8f), fontSize = 10.sp)
+    }
+}
+
+@Composable
+private fun <T> Seg(items: List<Pair<T, String>>, selected: T, onPick: (T) -> Unit, fill: Boolean = false, widthFraction: Float = 1f) {
+    // No frame or dividers round the row: only the chosen value is marked, with its own rounded, framed chip.
+    val track = RoundedCornerShape(11.dp)
+    val chip = RoundedCornerShape(8.dp)
+    Row((if (fill) Modifier.fillMaxWidth(widthFraction) else Modifier).clip(track).background(Color(0x0DFFFFFF)).padding(3.dp)) {
+        for ((value, label) in items) {
+            val on = value == selected
+            Box(
+                (if (fill) Modifier.weight(1f) else Modifier).heightIn(min = 34.dp).clip(chip)
+                    .then(if (on) Modifier.background(Lit).border(1.dp, ChipEdge, chip) else Modifier.border(1.dp, Color.Transparent, chip))
+                    .clickable { onPick(value) }.padding(horizontal = if (fill) 4.dp else 10.dp, vertical = 6.dp),
+                contentAlignment = Alignment.Center,
+            ) { Text(label, color = if (on) TextC else Muted, fontSize = 11.sp, fontWeight = if (on) FontWeight.Medium else FontWeight.Normal, textAlign = TextAlign.Center) }
+        }
+    }
+}
+
+@Composable
+private fun Pill(label: String, on: Boolean, enabled: Boolean = true, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(8.dp)
+    Box(
+        Modifier.widthIn(min = 52.dp).heightIn(min = 34.dp).alpha(if (enabled) 1f else .5f).clip(shape)
+            .background(if (on) Lit else Color.Transparent)
+            .border(1.dp, if (on) ChipEdge else Edge, shape)
+            .clickable(enabled = enabled, onClick = onClick).padding(horizontal = 10.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center,
+    ) { Text(label, color = if (on) TextC else Muted, fontSize = 12.sp) }
+}
+
+@Composable
+private fun OnOff(value: Boolean, onChange: (Boolean) -> Unit) = Pill(if (value) "On" else "Off", value) { onChange(!value) }
+
+// ---- updates (the in-app OTA, same flow as the web build) ----------------------------------------
+
+@Composable
+private fun UpdateBanner(updates: UpdateController) {
+    val pending by updates.pending.collectAsState()
+    val event by updates.event.collectAsState()
+    var dismissed by remember { mutableStateOf(false) }
+    var downloading by remember { mutableStateOf(false) }
+    LaunchedEffect(event) { event?.let { if (it.state != UpdateState.PROGRESS) downloading = false } }
+    val info = pending ?: return
+    if (dismissed) return
+    Column(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                if (downloading) (event?.let { describeUpdateEvent(it) } ?: "Downloading…") else (event?.let { describeUpdateEvent(it) } ?: "New update available!"),
+                color = TextC, fontSize = 12.sp, modifier = Modifier.weight(1f, fill = false),
+            )
+            if (!downloading) {
+                Pill("Update", on = true) { updates.clearEvent(); downloading = true; updates.download(info.apkUrl) }
+                Pill("Later", on = false) { dismissed = true }
+            }
+        }
+    }
+}
