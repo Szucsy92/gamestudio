@@ -124,10 +124,16 @@ A web változat addig a referencia marad; ha a natív változat eléri a paritá
 ## Követő gömb a stúdióban
 A helyén lebeg. Koppintásra szétcsúszik és összeáll, mint elkapáskor, a lencse rándul (a hangjával), és a kamerától elfelé egy látható fához szalad,
 gyorsan, közel a kéreghez megkerüli, és visszajön a helyére (a játék elem-nézőjének útja: `Gallery.fleePath`, `Gallery.Flee`). Közben szól a zúgása.
+Mindig egy fát kerül meg: a fát a rálátás miatt elrejtett fák közül is választhatja, és az a fa a futás alatt látszik (`Flee.round`, a stúdió nem rejti el).
+
+## Power-up gömbök hatása a fákon
+Koppintásra a gömb hatása a körülötte álló fákon is látszik, mint a játékban: a lökéshullám a gömbtől a kamerától elfelé söpri el a fákat, a kép
+mélységébe (a játék `sweepShockwave`-je, a hullám helye és iránya a gömbé: `StudioHook.waveView`, a `wave` sor a `glue/layers.txt`-ben); a hatás
+végén a fák visszaállnak. A szellem az egész erdőt áttetszővé teszi (a játék saját `ghostK`-ja).
 A stúdió hangsávja előtérben végig nyitva van, néma zenével: így a rövid hangok nem egy alvó hangkimenetet ébresztenek (ez pattogott).
 Ehhez a játéknak a `Gallery.fleePath`-ot tartalmazó változata kell (a repó `game/` mappájában ez van).
 
 ## Hang
 A játék hangfájljainak (`audio/`) számai nem élők (`GAME_PLAIN`, alapból `/audio/`): a keverés mintánként fut, és egy élő szám mintánkénti kikeresése
 a hangsávot szaggatottá, recsegővé tette. Ezek átírása (pl. a Követő gömb zúgásának számai) újrafordítással érvényes.
-A Követő gömb körül a stúdió nem rejt el fákat (csak a kamera körüli és a rálátás útjában állókat): koppintásra a gömb egy látható fát kerül meg.
+A Követő gömb körül a stúdió nem rejt el fákat (csak a kamera körüli és a rálátás útjában állókat).

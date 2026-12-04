@@ -25,6 +25,9 @@ import com.woodlandweave.run.sim.dayGatesAround
 import com.woodlandweave.run.sim.FOLLOW_CATCH_FX
 import com.woodlandweave.run.sim.BASE_SPEED
 import com.woodlandweave.run.sim.runSpeed
+import com.woodlandweave.run.sim.SHOCKWAVE_DISSOLVE
+import com.woodlandweave.run.sim.Simulation
+import com.woodlandweave.run.sim.sweepShockwave
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -91,6 +94,39 @@ object StudioHook {
 
     /** Easter egg: a Követő gömb menekülése, null = nincs (a gömb a helyén lebeg). */
     @Volatile var flee: Run? = null
+    /** A fa, amelyet a Követő gömb éppen megkerül: a takarás-mentesítés ezt nem rejti el, amíg a gömb fut. */
+    @Volatile private var keepId: String? = null
+
+    /**
+     * A lökéshullám a stúdióban a koppintott gömbtől indul, a kamerától elfelé (a játékban a futótól, előre): a hullám ezt a helyet és irányt
+     * látja ([waveView]), így a fákat a gömb mögött söpri el, a kép mélységébe. A hullám vitte fák a hatás után visszaállnak.
+     */
+    private val waveSim = Simulation()
+    private val waveIds = HashSet<String>()
+    @Volatile private var waveOn = false
+    fun waveFrom(x: Double, z: Double, heading: Double) { waveSim.x = x; waveSim.z = z; waveSim.heading = heading; waveOn = true }
+    /** A renderelő ezzel tolja el a hullám vitte fákat (GameRenderer.shockMatrix, glue/layers.txt): a stúdió hulláma a gömbtől, a kamera irányába. */
+    @JvmStatic fun waveView(s: Simulation): Simulation = if (camera != null && (waveOn || waveIds.isNotEmpty())) waveSim else s
+
+    private fun stepWave(s: Simulation) {
+        if (waveOn && s.powerUp == PowerUpType.SHOCKWAVE) {
+            val before = HashSet(s.cleared)
+            val x = s.x; val z = s.z; val h = s.heading
+            s.x = waveSim.x; s.z = waveSim.z; s.heading = waveSim.heading
+            try { sweepShockwave(s) } finally { s.x = x; s.z = z; s.heading = h }
+            for (id in s.cleared) if (id !in before) waveIds += id
+            return
+        }
+        waveOn = false
+        // vége: a hullám vitte fák visszaállnak, ha már mind eltűnt (a renderelő a számuk változásán veszi át)
+        if (waveIds.isNotEmpty() && waveIds.all { id -> s.clearedAt[id]?.let { s.elapsed - it > SHOCKWAVE_DISSOLVE } ?: true }) {
+            for (id in waveIds) if (id !in hidden) { s.cleared.remove(id); s.clearedAt.remove(id) }
+            waveIds.clear()
+        }
+    }
+
+    /** A menekülés útjához: a látható fák és a stúdió által csak a rálátás miatt elrejtettek (a hullám vitték nem). */
+    fun fleeTrees(s: Simulation) = s.trees.filter { it.id !in s.cleared || (it.id in hidden && it.id !in waveIds) }
 
     /** Ennyivel tolódik ki a köd (és a fák kirajzolási távolsága), hogy a kiválasztott elem a kamera távolságától függetlenül tiszta legyen. */
     @Volatile private var fogPush = 0f
@@ -100,10 +136,11 @@ object StudioHook {
         GT.tick()
         val cam = camera
         if (cam == null || !cam.free || e.sim.phase != Phase.MENU) {
-            fogPush = 0f; flee = null
+            fogPush = 0f; flee = null; keepId = null; waveOn = false; waveIds.clear()
             if (droneOn) { droneOn = false; audio?.setOrb(0f, 0f) }
             return
         }
+        stepWave(e.sim)
         flee?.let { f -> stepFlee(e, f) } ?: run { if (droneOn) { droneOn = false; audio?.setOrb(0f, 0f) } }
         fogPush = max(0.0, cam.dist - 8.0).toFloat()
         val c = e.camera
@@ -130,7 +167,7 @@ object StudioHook {
         if (!f.kicked && f.flee.kicked(t)) { f.kicked = true; if (s.foKick < 0.0) s.foKick = 0.0; f.burstT = 0.0 }
         val going = f.flee.at(t, f.tmp)
         s.fox = f.tmp[0]; s.foz = f.tmp[1]
-        if (!going) { flee = null; droneOn = false; audio?.setOrb(0f, 0f); return }
+        if (!going) { flee = null; keepId = null; droneOn = false; audio?.setOrb(0f, 0f); return }
         // a zúgás: a távolság és az oldal a kamerához képest (a kamera messzebb van, mint egy futó: a távolság 0,6-szorosa)
         val c = e.camera
         val dx = s.fox - c.ex; val dz = s.foz - c.ez
@@ -140,6 +177,12 @@ object StudioHook {
         val hd = kotlin.math.atan2(-(c.tx - c.ex), -(c.tz - c.ez))
         droneOn = true
         audio?.setOrb(com.woodlandweave.run.audio.OrbDrone.level(g, 0.0, burst), com.woodlandweave.run.audio.OrbDrone.pan(dx * cos(hd) - dz * sin(hd), g))
+    }
+
+    fun startFlee(path: com.woodlandweave.run.gallery.Gallery.Flee, t0: Double) {
+        keepId = path.round?.id
+        flee = Run(path, t0)
+        unblockTick = 5   // a következő képkockán már látszik a megkerült fa
     }
 
     private var unblockTick = 0
@@ -158,6 +201,7 @@ object StudioHook {
         for (tr in s.trees) {
             val toTarget = hypot(tr.x - tx, tr.z - tz)
             if (toTarget < 1.2) continue   // maga a cél-fa
+            if (tr.id == keepId || tr.id in waveIds) continue   // a megkerült fa; a hullám vitte fákat a hullám kezeli
             // a lomb valódi sugara (a játék lombkorona-lebenyei szerint): tölgy ~10, ősi fa ~11.5, fenyő ~5.5 × méret
             val reach = 1.0 + tr.scale * when (speciesOf(tr.x, tr.z)) { 1 -> 5.5; 2 -> 11.5; else -> 10.0 }
             if (clearing > 0.0 && toTarget < clearing + reach * 0.5) { want += tr.id; continue }
@@ -176,8 +220,8 @@ object StudioHook {
         val s = e.sim
         if (want == hidden) return
         val before = s.clearedAt.size
-        for (id in hidden) if (id !in want) { s.cleared.remove(id); s.clearedAt.remove(id) }
-        for (id in want) if (id !in hidden) { s.cleared.add(id); s.clearedAt[id] = s.elapsed - 1000.0 }
+        for (id in hidden) if (id !in want && id !in waveIds) { s.cleared.remove(id); s.clearedAt.remove(id) }
+        for (id in want) if (id !in hidden && id !in waveIds) { s.cleared.add(id); s.clearedAt[id] = s.elapsed - 1000.0 }
         hidden.clear(); hidden.addAll(want)
         resync(s, before)
     }
@@ -198,7 +242,7 @@ object StudioHook {
         if (hidden.isEmpty()) return
         val s = e.sim
         val before = s.clearedAt.size
-        for (id in hidden) { s.cleared.remove(id); s.clearedAt.remove(id) }
+        for (id in hidden) if (id !in waveIds) { s.cleared.remove(id); s.clearedAt.remove(id) }
         s.clearedAt.remove(SYNC_MARK)
         hidden.clear()
         resync(s, before)
@@ -466,8 +510,9 @@ private class Session(ctx: Context, private val cam: StudioCamera) : LiveSession
                 if (StudioHook.flee != null) return@post
                 s.foCaughtT = 0.0
                 // csak a látható fák közül (az elrejtetteket nem kerüli meg)
-                val path = com.woodlandweave.run.gallery.Gallery.fleePath(s.trees.filter { it.id !in s.cleared }, s.fox, s.foz, fx, fz)
-                StudioHook.flee = StudioHook.Run(path, s.elapsed)
+                // a fák közül a láthatók és a csak a rálátás miatt elrejtettek: a gömb mindig egy fát kerül meg, és az a fa a futás alatt látszik
+                val path = com.woodlandweave.run.gallery.Gallery.fleePath(StudioHook.fleeTrees(s), s.fox, s.foz, fx, fz)
+                StudioHook.startFlee(path, s.elapsed)
             }
             return true
         }
@@ -476,6 +521,8 @@ private class Session(ctx: Context, private val cam: StudioCamera) : LiveSession
             // a gömb a helyén marad (nem tűnik el): csak a felvétel hatása fut – hang, keret, 5 s, aztán az elmúlás a hangjával
             s.powerUp = hit.p.type; s.powerUpTime = 0.0
             s.waveSpeed = max(BASE_SPEED, runSpeed(s))
+            // a hatása a gömb körüli fákon: a lökéshullám a gömbtől a kamerától elfelé söpör (a szellem a játékban is az egész erdőt áttetszővé teszi)
+            if (hit.p.type == PowerUpType.SHOCKWAVE) StudioHook.waveFrom(hit.p.x, hit.p.z, kotlin.math.atan2(-(hit.p.x - c.ex), -(hit.p.z - c.ez)))
             engine.onPowerUp(hit.p.type)   // a játék saját felvétel-kezelője
         }
         return true

@@ -52,3 +52,5 @@ pickup|-|-|/GameEngine.kt|replace|private fun onPowerUp(type: PowerUpType)|fun o
 drone|-|-|/audio/ForestAudio.kt|replace|                    if (!canPlay()) {|                    if (!hu.gamestudio.app.live.StudioHook.loopOk(canPlay(), foreground)) {
 drone|-|-|/audio/ForestAudio.kt|replace|val targetGain = if (running)|val targetGain = hu.gamestudio.app.live.StudioHook.musicMul(enabled) * if (running)
 drone|-|-|/audio/ForestAudio.kt|replace|(if (running) orbLevel else|(if (hu.gamestudio.app.live.StudioHook.droneRun(running)) orbLevel else
+# A lökéshullám a stúdióban a koppintott gömbtől indul, a kamerától elfelé: a hullám vitte fák is arra repülnek (StudioHook.waveView)
+wave|-|-|/gl/GameRenderer.kt|replace|private fun shockMatrix(out: FloatArray, s: Simulation, id: String, bx: Double, by: Double, bz: Double, k: Double) {|private fun shockMatrix(out: FloatArray, s0: Simulation, id: String, bx: Double, by: Double, bz: Double, k: Double) { val s = hu.gamestudio.app.live.StudioHook.waveView(s0)
