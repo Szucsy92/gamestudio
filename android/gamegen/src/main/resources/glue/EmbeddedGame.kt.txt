@@ -160,7 +160,7 @@ object StudioHook {
             if (toTarget < 1.2) continue   // maga a cél-fa
             // a lomb valódi sugara (a játék lombkorona-lebenyei szerint): tölgy ~10, ősi fa ~11.5, fenyő ~5.5 × méret
             val reach = 1.0 + tr.scale * when (speciesOf(tr.x, tr.z)) { 1 -> 5.5; 2 -> 11.5; else -> 10.0 }
-            if (toTarget < clearing + reach * 0.5) { want += tr.id; continue }
+            if (clearing > 0.0 && toTarget < clearing + reach * 0.5) { want += tr.id; continue }
             if (hypot(tr.x - ex, tr.z - ez) < reach + 2.0) { want += tr.id; continue }
             val u = ((tr.x - ex) * vx + (tr.z - ez) * vz) / len2
             if (u < 0.0 || u > 1.15) continue
@@ -318,6 +318,7 @@ private class Session(ctx: Context, private val cam: StudioCamera) : LiveSession
             t.id == "hole" -> 12.0
             t.id == "gate" || t.id == "daygate" -> 8.0
             t.id.startsWith("secret") -> 7.0
+            t.id == "follow" -> 0.0   // a Követő gömb körül a fák maradnak (koppintásra egyet megkerül), csak a kamera körüliek és a rálátás útjában állók tűnnek el
             else -> 5.0
         }
         // a gömbök sorait szemből (a sorok előtt állva) – a takaró fákat úgyis elrejti; minden más: a legkevésbé takart irányból

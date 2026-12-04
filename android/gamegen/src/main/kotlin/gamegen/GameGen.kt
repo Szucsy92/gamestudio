@@ -50,6 +50,9 @@ fun main(args: Array<String>) {
     val skip = (System.getenv("GAME_SKIP")?.takeIf { it.isNotBlank() } ?: "MainActivity.kt,/ui/,/update/").split(',').map { it.trim() }.filter { it.isNotEmpty() }
     val sources = data.texts.keys.filter { it.startsWith("app/src/main/java/") && it.endsWith(".kt") && skip.none { s -> it.contains(s) } }.sorted()
 
+    // A hang fájljai (a keverés mintánként fut): ezek számai nem élők – egy élő szám mintánkénti kikeresése a hangsávot szaggatottá, recsegővé
+    // tette. Átírásuk újrafordítással (a rétegek cseréi ezekben is működnek).
+    val plain = (System.getenv("GAME_PLAIN")?.takeIf { it.isNotBlank() } ?: "/audio/").split(',').map { it.trim() }.filter { it.isNotEmpty() }
     val narrow = NarrowTypes(sources.map { data.texts.getValue(it) })
     var index = 0
     val table = StringBuilder()
@@ -64,7 +67,7 @@ fun main(args: Array<String>) {
         val lits = fi?.byStart?.values?.sortedBy { it.start } ?: emptyList()
         val chosen = ArrayList<Pair<Literal, Int>>()
         for (l in lits) {
-            if (!instrumentable(src, l, narrow) || l.id in exclude) { skipped++; continue }
+            if (plain.any { path.contains(it) } || !instrumentable(src, l, narrow) || l.id in exclude) { skipped++; continue }
             chosen += l to index
             table.append(index).append('\t').append(l.id).append('\n')
             index++

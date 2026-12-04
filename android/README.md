@@ -126,3 +126,8 @@ A helyén lebeg. Koppintásra szétcsúszik és összeáll, mint elkapáskor, a 
 gyorsan, közel a kéreghez megkerüli, és visszajön a helyére (a játék elem-nézőjének útja: `Gallery.fleePath`, `Gallery.Flee`). Közben szól a zúgása.
 A stúdió hangsávja előtérben végig nyitva van, néma zenével: így a rövid hangok nem egy alvó hangkimenetet ébresztenek (ez pattogott).
 Ehhez a játéknak a `Gallery.fleePath`-ot tartalmazó változata kell (a repó `game/` mappájában ez van).
+
+## Hang
+A játék hangfájljainak (`audio/`) számai nem élők (`GAME_PLAIN`, alapból `/audio/`): a keverés mintánként fut, és egy élő szám mintánkénti kikeresése
+a hangsávot szaggatottá, recsegővé tette. Ezek átírása (pl. a Követő gömb zúgásának számai) újrafordítással érvényes.
+A Követő gömb körül a stúdió nem rejt el fákat (csak a kamera körüli és a rálátás útjában állókat): koppintásra a gömb egy látható fát kerül meg.
