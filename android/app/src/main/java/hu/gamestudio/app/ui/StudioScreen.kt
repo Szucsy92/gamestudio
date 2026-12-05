@@ -207,6 +207,30 @@ fun StudioScreen(graph: AppGraph) {
         t.id.removePrefix("tree:").takeIf { t.id.startsWith("tree:") }?.toIntOrNull()?.let { store.setActiveSpecies(it) }
         open = "el:" + (targetElement(t.id) ?: "atmos")
     }
+    // Futás leállítása (■ vagy a Vissza gomb): a játék visszatér a menübe (kilépő áttűnés), aztán az előnézet visszaáll – ugyanaz a cél,
+    // a bemutatóval (gömbök, Követő gömb) együtt, a fiók nem nyílik ki.
+    val stopRun: () -> Unit = {
+        val s = session
+        if (s != null) {
+            s.stopRun()
+            running = false
+            uiScope.launch {
+                // megvárja, amíg a játék tényleg a menüben van (az áttűnés ~0,9 s), legfeljebb 5 s-ig
+                var waited = 0
+                while (s.running && waited < 5000) { delay(100); waited += 100 }
+                delay(150)
+                if (s.running) return@launch
+                val list = runCatching { s.targets() }.getOrDefault(emptyList())
+                targets = list
+                val t = list.firstOrNull { it.id == targetId } ?: list.firstOrNull { it.id == "runner" }
+                if (t != null) {
+                    val showcase = t.id == "orbs" || t.id == "follow" || t.id.startsWith("orb:")
+                    val shown = if (showcase) s.showcase(t.id) else null
+                    s.focus(shown ?: t)
+                }
+            }
+        }
+    }
     // A szerkesztések a játék élő számaiba; ami csak induláskor olvasódik (háló, shader, világ), annál újraépül a játék-nézet.
     LaunchedEffect(edits, species, embeddedOn, liveOn) {
         if (!liveOn) { GT.clear(); return@LaunchedEffect }
@@ -263,6 +287,8 @@ fun StudioScreen(graph: AppGraph) {
     // Repó nélkül a fiók magától a „Repó” lapra nyílik: innen indul a munka.
     LaunchedEffect(repo, busy) { if (repo == null && busy == null && open == null) open = "repo" }
     BackHandler(enabled = open != null) { open = null }
+    // futás közben a Vissza gomb a futást állítja le (vissza az előnézethez), nem az alkalmazásból lép ki
+    BackHandler(enabled = open == null && running) { stopRun() }
 
     Box(Modifier.fillMaxSize().background(Palette.bg)) {
         val tree = model?.tree
@@ -305,7 +331,7 @@ fun StudioScreen(graph: AppGraph) {
                     })
                 }
                 if (liveHere) {
-                    DockChip(if (running) "■" else "▶", selected = running, onClick = { if (s!!.running) s.stopRun() else s.startRun(); running = !running })
+                    DockChip(if (running) "■" else "▶", selected = running, onClick = { if (running || s!!.running) stopRun() else { s.startRun(); running = true } })
                     val tods = listOf(0f to "Éj", .25f to "Hajnal", .5f to "Nappal", .75f to "Alkony")
                     val tod = tods.minByOrNull { kotlin.math.abs(it.first - timeOfDay) } ?: tods[0]
                     DockChip(tod.second, selected = false, onClick = { timeOfDay = tods[(tods.indexOf(tod) + 1) % tods.size].first; s!!.setTimeOfDay(timeOfDay) })

@@ -49,6 +49,9 @@ saját renderelője fut (GameRenderer, Meshes, Shaders, PostFx, Simulation – p
   (`soloContext` a `ui/StudioScreen.kt`-ben).
 - **Éles kép**: a játék menüje elmosást, glitch-et és mélységélességet tesz a képre; a stúdió kamerájával ezek ki vannak kapcsolva
   (a gamegen `StudioHook.force("sharp")` kapcsolót tesz az Effects és a PostFx kódjába). Futás közben (▶) a játék saját effektjei látszanak.
+- **Futás leállítása**: a ■ gomb vagy a telefon Vissza gombja bármikor visszavisz a menübe – futás, esés vagy elesés után is (a játék kilépő
+  áttűnésével, ~0,9 s) –, utána az előnézet visszaáll ugyanarra a célra, a bemutatóval (gömbök, Követő gömb) együtt. A játék saját
+  `exitToMenu`-ja csak szünetből lép ki, ezért a stúdió a kilépést közvetlenül indítja (`stopRun` a `glue/EmbeddedGame.kt.txt`-ben).
 - **Kamera**: egy célra (vagy egy elem megnyitásakor) a kamera úgy áll be, hogy az elem egészében látsszon (a fa a törzse
   magasságából, a napkapu felülről), és abból az irányból, ahonnan a legkevesebb fa takarja.
 - **Elemek fül** (beépített játéknál): a játék céljai (Erdő, Fa, Gömbök, Gömb: …, Követő gömb, Kapu, Napkapu, Ereklye …, Fekete lyuk)

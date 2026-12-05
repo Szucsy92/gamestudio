@@ -16,6 +16,7 @@ import com.woodlandweave.run.gl.GameView
 import com.woodlandweave.run.sim.ForestMood
 import com.woodlandweave.run.sim.GameMode
 import com.woodlandweave.run.sim.Phase
+import com.woodlandweave.run.sim.PauseState
 import com.woodlandweave.run.sim.groundHeight
 import com.woodlandweave.run.sim.holesAround
 import com.woodlandweave.run.sim.hash
@@ -544,7 +545,19 @@ private class Session(ctx: Context, private val cam: StudioCamera) : LiveSession
         engine.post { StudioHook.restoreTrees(engine) }
         engine.start()
     }
-    override fun stopRun() { engine.exitToMenu(); cam.free = true; StudioHook.forced = StudioHook.forced + "sharp" }
+    /**
+     * Vissza a menübe, a futás bármely állapotából. A játék saját exitToMenu-ja (requestExit) csak a szünetből lép ki – a stúdióban
+     * nincs szünet gomb, ezért futás, esés vagy elesés közben semmit sem tett, és a stúdió a futásban ragadt. Itt a játék kilépő
+     * áttűnése (PauseState.EXITING, EXIT_TIME) indul közvetlenül; a végén a szimuláció maga áll vissza a menübe (stepSimulation).
+     */
+    override fun stopRun() {
+        engine.touch = 0.0
+        engine.post {
+            val s = engine.sim
+            if (s.phase != Phase.MENU && s.pause != PauseState.EXITING) { s.pause = PauseState.EXITING; s.pauseTime = 0.0 }
+        }
+        cam.free = true; StudioHook.forced = StudioHook.forced + "sharp"
+    }
     override fun touch(v: Double) { engine.touch = v.coerceIn(-1.0, 1.0) }
     override fun foreground(on: Boolean) { if (on) audio.onForeground() else audio.onBackground() }
 
