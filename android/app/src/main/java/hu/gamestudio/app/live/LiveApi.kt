@@ -33,6 +33,9 @@ interface LiveSession {
     val running: Boolean
     fun setMode(name: String)
     fun setTimeOfDay(v: Float)
+    /** Xmas mód (a játék karácsonyi kinézete: hó, égők a fenyőkön, hideg köd és ég): a stúdió kapcsolója kényszeríti be/ki, a dátumtól függetlenül. */
+    val christmas: Boolean
+    fun setChristmas(on: Boolean)
     fun targets(): List<GameTarget>
     fun focus(t: GameTarget)
     /** Egy fafajta bemutatása tiszta terepen (a kiinduló hely körül); háttérszálon hívandó. */

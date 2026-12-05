@@ -13,6 +13,7 @@ import com.woodlandweave.run.data.Settings
 import com.woodlandweave.run.data.SettingsRepo
 import com.woodlandweave.run.diag.RunLog
 import com.woodlandweave.run.gl.GameView
+import com.woodlandweave.run.sim.ChristmasMode
 import com.woodlandweave.run.sim.ForestMood
 import com.woodlandweave.run.sim.GameMode
 import com.woodlandweave.run.sim.Phase
@@ -301,7 +302,7 @@ private class Session(ctx: Context, private val cam: StudioCamera) : LiveSession
     private val audio = ForestAudio(app).also { runCatching { it.start() }; StudioHook.audio = it }   // a zene néma; a rövid hangok (StudioHook.cueOk) és a Követő gömb zúgása szól
     private val engine = GameEngine(scope, SettingsRepo(app), audio, Haptics(app), RunLog())
     private val glView = GameView(ctx, engine)
-    private var settings = Settings(sound = false, haptics = false, touch = true, mode = GameMode.FREEROAM, mood = ForestMood.MANUAL, timeOfDay = 0f)
+    private var settings = Settings(sound = false, haptics = false, touch = true, mode = GameMode.FREEROAM, mood = ForestMood.MANUAL, timeOfDay = 0f, christmas = ChristmasMode.OFF)
 
     /** A futó kiinduló helye: a bemutatók (gömbök, követő) ide kerülnek, ha az előző elem (fekete lyuk, kapu) a közelben van. */
     private var homeX = engine.sim.x
@@ -326,6 +327,13 @@ private class Session(ctx: Context, private val cam: StudioCamera) : LiveSession
 
     override fun setTimeOfDay(v: Float) {
         settings = settings.copy(timeOfDay = v.coerceIn(0f, 1f), mood = ForestMood.MANUAL); engine.applySettings(settings)
+    }
+
+    // Xmas mód: a stúdióban mindig kényszerítve (ON / OFF), nem a játék dátum szerinti Auto-ja – a kapcsoló állása a kép
+    override val christmas: Boolean get() = settings.christmas == ChristmasMode.ON
+
+    override fun setChristmas(on: Boolean) {
+        settings = settings.copy(christmas = if (on) ChristmasMode.ON else ChristmasMode.OFF); engine.applySettings(settings)
     }
 
     private var relicCache: List<Pair<com.woodlandweave.run.sim.SecretType, com.woodlandweave.run.sim.Secret>>? = null

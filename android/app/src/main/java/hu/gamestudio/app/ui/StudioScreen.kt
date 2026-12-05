@@ -115,6 +115,9 @@ fun StudioScreen(graph: AppGraph) {
     var running by remember { mutableStateOf(false) }
     var timeOfDay by remember { mutableStateOf(0f) }
     var gameMode by remember { mutableStateOf("FREEROAM") }
+    // Xmas mód a játék-nézetben (hó, égők a fenyőkön, hideg ég): a felső sáv kapcsolója, megjegyezve (alapból ki)
+    val studioPrefs = remember { ctx.getSharedPreferences("studio", 0) }
+    var xmas by remember { mutableStateOf(studioPrefs.getBoolean("xmas", false)) }
     val liveOn = EmbeddedGame.available && embeddedOn && useLive
     var open by remember { mutableStateOf<String?>(null) }
     // A látható rétegek: minden / a megnyitott elem rétegei / kézzel választottak (az elemek külön megnézéséhez)
@@ -242,6 +245,7 @@ fun StudioScreen(graph: AppGraph) {
         // az újraépített játék-nézet ugyanazzal a móddal és napszakkal induljon
         if (s.mode != gameMode) s.setMode(gameMode)
         if (s.timeOfDay != timeOfDay) s.setTimeOfDay(timeOfDay)
+        if (s.christmas != xmas) s.setChristmas(xmas)
         delay(600)
         var first = true
         while (true) {
@@ -335,6 +339,11 @@ fun StudioScreen(graph: AppGraph) {
                     val tods = listOf(0f to "Éj", .25f to "Hajnal", .5f to "Nappal", .75f to "Alkony")
                     val tod = tods.minByOrNull { kotlin.math.abs(it.first - timeOfDay) } ?: tods[0]
                     DockChip(tod.second, selected = false, onClick = { timeOfDay = tods[(tods.indexOf(tod) + 1) % tods.size].first; s!!.setTimeOfDay(timeOfDay) })
+                    ToggleChip("Xmas", on = xmas, onClick = {
+                        xmas = !xmas
+                        studioPrefs.edit().putBoolean("xmas", xmas).apply()
+                        s!!.setChristmas(xmas)
+                    })
                 }
             }
             // A rétegek: egy elem (vagy több) külön megnézése; a többi rejtve.

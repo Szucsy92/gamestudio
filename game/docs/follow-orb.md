@@ -28,13 +28,17 @@ and does not go through a trunk unless it is the last resort. Its speed is never
    not after it is pinned.
 9. **Wedge and escape**: pinned between trunks -> a planned escape path (three tries, each roomier), followed by pure pursuit with the turn eased.
    Only when the third is blocked as well, or the runner is about to catch it in the pocket: the **ghost dash** (1.8 s, up to 3 s while still inside a trunk; not again within 3 s of one - a planned way out is tried first; the runner counts as "about to catch it" at 0.4 s of his pace, not 0.6).
-   The ghost keeps one heading (never a point it can circle), at most ~70 degrees off the way it faces and through as few trunks as possible (13 headings are tried).
+   The ghost keeps one heading (never a point it can circle), at most ~70 degrees off the way it faces; of 25 headings the one that goes least deep into bark wins.
+   During the dash it slips **between** trunks, not through one: its berth shrinks to `FOLLOW_GHOST_CLEAR` (6 cm outside the bark), it slides along the bark without swinging,
+   and only when it is pinned between touching trunks (`foGhostThrough`, log tag `ghost-through`) does it go through the wood. Afterwards the berth grows back (`FOLLOW_CLEAR_RETURN`), no shove.
 10. **Nearly caught**: `FOLLOW_CATCH` = 7.4 m (grows with the pace). The warning is a lens kick plus `foAlert`: the orb's light and halo grow from 1.6 x the catch
     distance to the catch reach (fast up, slow down), so the danger is seen before it is felt.
 
 ## Camera
 The eye is the runner's position, swaying and leaning. `keepEyeOutOfTrunks` (GameEngine) keeps it at least 0.22 m from the bark, so beside a trunk the near
 plane (0.1 m) never cuts it open.
+Not while he has the Ghost orb: then the eye goes through the trunk with him (the push threw the view aside and read as a bounce); the push fades back
+in with the effect (`ghostK`), so there is no jump when it runs out.
 
 ## Run log (developer settings)
 Off by default. Settings -> tap the version five times -> Developer settings -> **Run log** On; then *Save .txt* / *Clear*. While it is off nothing is
@@ -139,3 +143,103 @@ Read: 6 runs (4 Follow, 2 Survive), Hard. What the log showed, and what changed 
 ## Zsákutca-sorozat: a harmadik terv már átlép
 
 Futásnapló (Survive, HARD): 7,5 s alatt négy kitérő-útvonal ugyanazon fa-csoport körül (76,8 / 79,2 / 82,0 / 83,8 s), és csak az ötödik lépés volt a fákon átmenő roham. Minden új terv nullázta a próbálkozás-számlálót, így a "harmadik próba → átmegy" szabály sosem teljesült. Most `pocketAgain` számolja az egymás utáni zsákutca-terveket (öböl- és körözés-észlelés): ha `FOLLOW_POCKET_WINDOW` = 3,5 s-on belül a `FOLLOW_POCKET_N` = 3. terv jönne, akkor tervezés helyett a fákon átmenő roham indul (a meglévő pihenő, `FOLLOW_GHOST_REST`, ezt továbbra is védi a két roham egymás után ellen). Ebben a naplóban a roham ~2 s-sal korábban, 82,0 s-nál indult volna.
+
+## Lost while following; ghost through the trunk (5 Dec, log "2x is lehagyott")
+
+Log: 4 Follow runs on HARD (v2.0.0 build 857). Two ended "the orb was lost (34 m)" while he was right behind it.
+
+- **Cause of the loss.** The pace floor was `max(ratio, 1 + FOLLOW_CLOSE_PUSH x closeness)`: with closeness 0 (gap > 15 m) that is still 1.0 x his pace, so `FOLLOW_RATIO_MIN`
+  and the "quiet help" (`foAssist`) never acted. After the catch at 32 s (Boost orb) the orb ran off to 23 m, then went at exactly his top pace (15.0 / 15.0, `x1,00`) for 80 s:
+  the gap never closed. Run 15:57: a 25 m gap and one turn of his at t=118 s -> 34 m at t=121. Run 16:36: after a ghost dash 21 m, after a dodge 33.8 m, then 20 s at 33-34 m dead
+  ahead of him (bearing within 10 deg) and the end at 34.0.
+- **Fix 1, pace.** Far ahead the floor drops: `ease` = `FOLLOW_FAR_EASE` (0.10) over `FOLLOW_SAFE_GAP`..+`FOLLOW_FAR_SPAN` (15-24 m), plus `FOLLOW_RETURN_EASE` (0.08) over
+  26-32 m. At 24 m it goes 0.90 x his pace (he gains 1.5 m/s at the top speed), near 34 m 0.82 x. Below 15 m nothing changed (the floor is his pace, plus the push near him).
+  It still runs off far after a catch (`FOLLOW_CATCH_FAR`), it just comes back now.
+- **Fix 2, the end of the run.** `followOrbLost`: past `FOLLOW_FAIL` (34 m) the run ends only if he is not after it: while it is within `FOLLOW_LOST_CONE` (60 deg) of his heading
+  he gets `FOLLOW_LOST_GRACE` (3 s, it slows hard meanwhile); turned away from it, `FOLLOW_LOST_TURN` (0.5 s); past `FOLLOW_FAIL_HARD` (44 m) at once. If he turns away and does
+  not look for it, it is still lost (his doing). Log tag `far-wait` while past 34 m.
+- **Fix 3, an escape through the runner.** In the whole-run tests a planned way out was replanned three times in 0.5 s (the ghost rest, `FOLLOW_GHOST_REST`) while he closed
+  from 10 m to 0.4 m; it went past him and was lost behind him. The rest no longer applies when he is about to reach it (`runnerTooNear` at `FOLLOW_GHOST_SWITCH`): it dashes.
+- **Ghost through a trunk.** The dash ignored the trunks altogether (no push) and picked its heading by counting samples near trunks: it could go straight through the middle
+  of one. Now see point 9 above. Measured over 56 whole HARD/NORMAL runs (90 s, a player who steers after it): steps with the orb's centre inside the bark during a dash
+  600 -> 0 outside the pinned case (98 steps pinned, between touching trunks); ghost time 7709 -> 6307 steps; lost 1 -> 0; widest gap 34 -> 18 m.
+- **Tests.** New: `farOrbLetsTheRunnerCloseIn` (every level, 25 m ahead at the top pace: under 19 m after 12 s), `lostOnlyWhenNotFollowing`, `ghostDashGoesBetweenTrunksNotThroughThem`
+  (16 runs, no step in the bark unless pinned). `orbIsNotLostWhenTheRunnerTurnsAway` became `...AndBack`: he turns 65 deg away and then steers after it -> not lost; he never
+  looks for it -> may be lost, but only past 34 m. The whole-run suite (`FollowBehaviorTest`): widest gap 27.7 -> 21.4 m, time behind him 15.2 % -> 0 % (sum over the runs),
+  no run lost. The remaining failures of the suite are the same ones as before this change (too close at times, straight stretches on Easy, the intro sideways speed, the
+  special worlds test); none is new.
+
+## Zig-zag round a trunk after the intro; the Ghost orb "bounces" (5 Dec, logs "whats_this" and "Whattttttt", build 858)
+
+- **Log 17:45:44 (Hard).** The intro handed the orb over with a trunk 2 m ahead (`free=2,0`). Its turning rate stayed at 0.00 for 0.7 s (every arc of the look-ahead ended
+  at the same metre, and the gentle ones won the sum), it ran up to the bark (`free=0`), he closed to 6 m, and the dash went 70 deg aside (10 m to his left; he
+  turned after it and hit a trunk). Then two planned ways out turned at up to 2.15 rad/s for 1.5 s: the trunk slide had swung it to the other side of the trunk
+  from the planned way, and the pursuit went round the trunk to reach it ("irreális cikázás").
+- **Fixes.**
+  - The look-ahead charges for how deep an arc that ends at a trunk would go into its berth (`FOLLOW_W_DEEP`), and when every arc ends within
+    `FOLLOW_CORNER_FREE` (4 m, or half a second of its pace) it is cornered and takes the sharp arc that gets farthest and only grazes (never one that swings
+    it back at him).
+  - It brakes for such a trunk (`FOLLOW_WALL_PLAN` / `FOLLOW_WALL_DEC` / `FOLLOW_WALL_MIN_V`): to the pace at which it would stop just short of the bark,
+    never below 1.5 m/s, so its arc is tight enough. Only in its ordinary steering; braking on a planned way out was tried and doubled the dashes.
+  - At the handover it looks ahead at once; the gentle start after the intro (`settle`) does not apply with a trunk close ahead.
+  - On a planned way out the trunk slide no longer swings its heading (only head-on, and then to the side the way goes on); a way it cannot turn into
+    is given up after `FOLLOW_PATH_GIVE_UP` (0.4 s, was 0.9). The escape turns a little less sharply (`FOLLOW_ESCAPE_TURN` 0.6 -> 0.45).
+  - The dash never heads wider than `FOLLOW_GHOST_SWING` off the way it faces (the bark-free heading search could pick up to 90 deg).
+- **Ghost orb (the runner's).** The simulation never stopped him (`collide` returns at once with the Ghost orb), but the camera did: `keepEyeOutOfTrunks`
+  pushed his eye out of every trunk he went through, sideways, which looked like a bounce. Now it is off while he has the orb. And the orb does not run out
+  while he is inside a trunk (`runnerInsideTrunk`, at most `GHOST_EXIT_MAX` = 1 s longer): ending there shoved him out and counted a hit.
+- **Run log.** A new tag `pu=GHOST` / `FREEZER` / `SHOCKWAVE` / `BOOST` while he has a power-up, so a log shows when an orb was in his hands.
+- **Measured** (56 whole Hard/Normal runs of 90 s, a player who steers after it; before -> after): steps under 3 m/s 734 -> 385, steps turning sharper than
+  1.8 rad/s 1897 -> 169, dashes 60 -> 49 (6307 -> 4563 steps), dash steps in the bark 0 -> 0 (only when pinned), lost 0, widest gap 18 m. `FollowBehaviorTest`
+  suite: ghost time 94 -> 52 s in all, closest approaches under 5 m in 11 -> 9 runs, widest gap 21.4 -> 19.8 m.
+- **Tests.** New: `handoverInFrontOfATrunkGoesRoundIt` (a trunk 2 m in front of the orb at the handover, three offsets: no dash, under 3 m/s for less than
+  0.25 s, well ahead of him after 3 s), `GhostPowerUpTest` (straight through a trunk with no push and no hit; it lasts until he is out). The suite's other
+  failures are the same ones as before (too close at times, straight stretches, the intro sideways speed, the special worlds).
+
+## It stopped in front of a trunk and he ran past it (5 Dec, log "here", build 859)
+
+- **Log 18:40:53 (Hard).** Right after the intro (t=4.5) the orb was inside a trunk's berth: every arc of the look-ahead was free for 0 m (`free=0,0`). The new
+  braking for a trunk ahead (previous change) took it to 1.5 m/s and held it there for ~4 s (`ov=1,5(x0,17)`, `om` ~0). None of the checks saw it: the bay
+  check needed it to go faster than 6 m/s, the wedge check compared it with its own (low) pace, so it moved "as meant". He ran past it at 1 m, it was
+  behind him (`BEHIND`) and lost at 38.9 m.
+- **Fixes.**
+  - It brakes for a trunk only while its best arc has some room (`FOLLOW_WALL_ROOM` 0.5 m) and for `FOLLOW_WALL_TIME` (0.8 s) at most in a row.
+  - The bay check counts it as "going at speed" by his pace as well as its own (`max(fov, runner) > 6`), so a braked orb in a bay plans its way out.
+  - A safety net for any cause: slower than half his pace (`FOLLOW_CRAWL_RATIO`) for `FOLLOW_CRAWL_TIME` (0.6 s), outside a catch, and it plans a way out
+    (or dashes when he is about to reach it).
+- **Tests.** `FollowBehaviorTest` whole runs now also fail on a crawl: under half his pace for more than 1 s (`crawl=` in the printed line). Measured: no
+  run crawls longer than 0 s now (56 whole Hard/Normal runs, with and without the runner's Ghost orb; also a replay of this run's steering from the log,
+  41 intro variants). Suite: closest approaches under 5 m in 9 -> 5 runs, widest gap 19.7 m, none lost; the remaining failures are the old ones.
+
+## Caught, run past, and lost out of sight (5 Dec, log "LastTimeLog", build 860)
+
+- **Log 20:04:31 (Hard).** He caught the orb with the Boost orb at 65.2 s (gap 2.9 m). He was going 1.25 x his pace (~19 m/s, the log's `v` shows the pace without
+  the Boost), the orb only 15.6 m/s: before the catch it is held at 1.04 x his normal pace (so he can catch it), and after it, it sped up at 3.5 m/s^2 at most
+  and even braked for a trunk 11 m ahead (the braking of the previous change, `free=11`). He ran through it at 66.1 s (gap 0.3 m) and past it. Then two
+  planned ways "straight away along the line from him" (from behind him that line points back or aside) and the run off after the catch sent it 33 m to his
+  side, out of his sight; 34 m and the run was over at 72.7 s. The second run (20:05:50) had a normal catch and run off.
+- **Fixes: it cannot be run past.**
+  - At the catch it takes his real pace (Boost included) at once; the jump is hidden by the glitch of the catch.
+  - The guard: in front of him and nearer than `FOLLOW_GUARD_GAP` (6 m), unless it is his to catch, it goes `FOLLOW_GUARD_RATIO` (1.12) x his real pace,
+    speeding up at `FOLLOW_GUARD_ACC` (8 m/s^2, the test limit for a runner-like change of pace), with no braking for anything; on a planned way as well.
+  - The braking for a trunk (`walled`) only when it is cornered, never with him near, never in or right after a catch.
+- **After a catch: straight first, then winding.** While it slides apart and for `FOLLOW_RUNOFF_STRAIGHT` (1.8 s) of its run off its "away" is his heading,
+  the route's turns are cut to `FOLLOW_RUNOFF_WISH` and the turn episodes wait: he sees where it went. Over `FOLLOW_RUNOFF_EASE` (0.8 s) its winding comes
+  back for the rest of the run off (`runOff` 1 -> 0, no step). Its "away" heading is never more than `FOLLOW_AWAY_MAX_OFF` (60 deg) off his heading, in the
+  steering, the planned ways out and the dash alike (`orbAwayHeading`): beside him "straight away along the line" pointed out sideways. (Tried and compared
+  in the playtest: straight for the whole run off with 40 deg was clear but tame; the old winding right after the catch could lose him.)
+- **Fixes: never turned back, never left beside or behind him.**
+  - Beside or behind him (`orbRegaining`: less than 2 m ahead, or more than 75 deg off his heading) it aims at a point 14-30 m ahead of him on his way, on
+    its own side, at 1.2 x his pace at least: it overtakes him on its side, never across his face.
+  - A planned way out never leads farther back along his way than `FOLLOW_PATH_BACK` (1.5 m) and is given up once it has turned the orb more than
+    `FOLLOW_PATH_MAX_OFF` (75 deg) off his heading (unless it already faced aside when it was planned). In the tests a way round a trunk turned it 170 deg in
+    0.6 s, from 14 m in front of him to behind him.
+  - The cornered sharp arc of the look-ahead pays for turning off his way.
+  - Pinned outright (`FOLLOW_PIN_WINDOWS` wedge checks in a row, ~1 s, with no planned way younger than 1 s) it dashes at once, turned to its way first;
+    and it counts as crawling when it really gets on at less than half his pace, whatever its pace says (`foSlowWin`): in the tests it was held fast
+    against a trunk at "17.8 m/s" for 3 s while one planned way after another was given up.
+- **Tests.** `followOrbCannotBeRunPast` (Hard, top pace, 12 seeds: just caught with the Boost orb, or 4 m in front of him with nothing in his hands, he
+  steers straight at it for 4 s): it is never behind him (least ahead 0.7 m). `afterACatchOrOvertakeItComesBackInFront` (Hard, top pace, 10 seeds): never
+  lost; running off straight after the catch never more than 70 deg off his heading (18 deg at most); beside or behind him it is in front again within
+  5 s with a runner who steers after it (4.2 s at most). Whole runs: time behind him 0 %, no run lost, ghost time 52 -> 23 s, closest approaches under 5 m
+  in 5 -> 4 runs. The suite's other failures are the old ones (too close at times, straight stretches, the intro sideways speed, the special worlds).

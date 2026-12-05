@@ -43,6 +43,8 @@
 - [x] CI: játék kicsekkolása, fordítási hibák alapján automatikus kizárás (exclude.txt)
 - [x] Tömör felső sáv (egy sor) és kisebb gombok
 - [x] Elemek külön megnézése: rétegek (talaj, törzs, lomb, gömbök, kapuk, ereklyék, napkapu, fekete lyuk, fénycsoportok), "Megnyitott elem" mód
+- [x] Beépített játék frissítve (woodland-weave-run, 2026-12-05): a stúdió kampói mind illeszkednek
+- [x] Xmas mód kapcsoló a felső sávban (a játék karácsonyi kinézete be/ki, megjegyezve)
 - [ ] Első CI-futás ellenőrzése a beépített játékkal
 - [ ] Törlés a játék-nézetben (elem, alkatrész, érték): a törlőmotor (src/studio/code/*, removals.ts) portja, előnézet újraépítéssel
 - [ ] Power-up gömbök és egyéb csak futás közben látható elemek menüben is (a futás már mutatja őket)

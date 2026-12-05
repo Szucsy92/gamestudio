@@ -57,6 +57,9 @@ saját renderelője fut (GameRenderer, Meshes, Shaders, PostFx, Simulation – p
 - **Elemek fül** (beépített játéknál): a játék céljai (Erdő, Fa, Gömbök, Gömb: …, Követő gömb, Kapu, Napkapu, Ereklye …, Fekete lyuk)
   – egy koppintás a kamerát az elemre állítja (a gömböket a futó elé, a követőt a galéria ligetébe teszi), alatta az elem számai. *Elem külön*
   bekapcsolva csak a kiválasztott elem látszik. Nyitott fióknál az elem a kép felső, látható részére kerül.
+- **Xmas mód** (felső sáv, a napszak mellett): a játék karácsonyi kinézete – hó a talajon és a lombok tetején, hulló hópelyhek, égők a
+  fenyőkön, fényfoltok a havon, hidegebb köd és ég. A stúdió a játék beállítását kényszeríti (`ChristmasMode.ON` / `OFF`, nem a dátum
+  szerinti *Auto*), így bármikor megnézhető és hangolható (Elemek → *Erdei fények és karácsony*); az állása megmarad, alapból ki.
 - **Kapcsolók**: a be/ki gombok mellett kis kapcsoló mutatja az állapotot (zöld, jobbra = bekapcsolva).
 - **Takarás nélkül**: egy elem kiválasztásakor (és forgatás közben is) a kamera és az elem közötti fák eltűnnek – a játék saját
   mechanizmusával, amellyel a lökéshullám viszi el a fákat (`Simulation.cleared`); az *Erdő* áttekintésnél és futás közben nem.
@@ -71,7 +74,7 @@ saját renderelője fut (GameRenderer, Meshes, Shaders, PostFx, Simulation – p
   átkerülnek, ahol a szám ugyanaz); más repónál a felső sávban a *▶ Játék-nézet* vált át.
 - **Kimenet**: *Módosított ZIP mentése* (a teljes repó + `GameStudio/CHANGES.md`, `changes.patch`, `revert.patch`), *Patch mentése*
   (git-szerű diff, a játék repójában `git apply`), *Visszaállító patch*.
-- **CI**: az alap a stúdió repójában lévő játék: a `game/` mappa (most a woodland-weave-run 2.0.0, az elem-nézős változat; a VERSION fájl szerint); ezt az
+- **CI**: az alap a stúdió repójában lévő játék: a `game/` mappa (most a woodland-weave-run 2.0.0 – a 2026-12-05-i változat: Követő gömb javításai, a Szellem gömbbel átfutás a törzseken, karácsonyi égők az elem-nézőben is; a VERSION fájl szerint); ezt az
   ágra/commitra feltöltve a következő build már azzal épül. Más változathoz Run workflow → *game_ref* (ág/címke/commit a
   Szucsy92/woodland-weave-run repóban), vagy a játék repójából `repository_dispatch` (`game-updated`, `client_payload.ref`): ilyenkor
   az a változat épül be a GitHubról. Ha a Kotlin fordító egy cserélt számot nem fogad el (pl. Long paraméter), a

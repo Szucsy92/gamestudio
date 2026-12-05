@@ -38,6 +38,7 @@ class FollowBehaviorTest {
         var inTrunk = 0         // steps with the orb inside a trunk although it was not in the ghost escape
         var gapSum = 0.0; var gapMin = 1e9; var gapMax = 0.0
         var longestStall = 0.0  // the longest time it hardly moved (s)
+        var crawlT = 0.0; var longestCrawl = 0.0   // the longest time it went at less than half his pace outside a catch (s): it must not dawdle in front of a trunk
         var escapes = 0         // escape paths planned
         var ghosts = 0          // ghost escapes started
         var passes = 0          // times it went from ahead of the player to behind him
@@ -56,7 +57,7 @@ class FollowBehaviorTest {
         fun pct(n: Int) = if (steps == 0) 0.0 else 100.0 * n / steps
         fun line(tag: String) = "FOLLOW $tag | lost=$lost sec=${"%.0f".format(steps / 60.0)} gap avg/min/max=${"%.1f".format(if (steps == 0) 0.0 else gapSum / steps)}/" +
             "${"%.1f".format(gapMin)}/${"%.1f".format(gapMax)} behind=${"%.1f".format(pct(behind))}% toward=${"%.1f".format(pct(toward))}% " +
-            "stall=${"%.1f".format(longestStall)}s ghost=${"%.1f".format(ghost / 60.0)}s escapes=$escapes ghosts=$ghosts passes=$passes " +
+            "stall=${"%.1f".format(longestStall)}s crawl=${"%.2f".format(longestCrawl)}s ghost=${"%.1f".format(ghost / 60.0)}s escapes=$escapes ghosts=$ghosts passes=$passes " +
             "wind/drift/flee=${"%.0f".format(pct(behSteps[0]))}/${"%.0f".format(pct(behSteps[1]))}/${"%.0f".format(pct(behSteps[2]))}% changes=$behChanges close=${"%.1f".format(pct(closeSteps))}% far=${"%.1f".format(pct(farSteps))}% abreast=${"%.1f".format(longestBeside)}s " +
             "maxTurn=${"%.2f".format(maxTurn)}rad/s ratio=${"%.2f".format(maxRatio)} accel=${"%.1f".format(maxAccel)}m/s2 turn near/far=${"%.2f".format(if (nNear > 0) turnNear / nNear else 0.0)}/${"%.2f".format(if (nFar > 0) turnFar / nFar else 0.0)} inTrunk=$inTrunk winding=${"%.0f".format(if (travelled > 0) 100.0 * turned / travelled else 0.0)}rad/100m"
     }
@@ -125,6 +126,7 @@ class FollowBehaviorTest {
                 if (gap < 30.0 && toward > 0.5 && s.foGhost <= 0.0) st.toward++
             }
             if (s.foGhost > 0.0) st.ghost++
+            if (s.foCaughtT < 0.0 && s.fov < 0.5 * runnerPace(s)) { st.crawlT += dt; st.longestCrawl = max(st.longestCrawl, st.crawlT) } else st.crawlT = 0.0
             if (s.foGhost <= 0.0) for (tree in s.trees) {
                 if (abs(tree.x - s.fox) > 4.0 || abs(tree.z - s.foz) > 4.0) continue
                 if (hardE(s, tree) < 1.0) { st.inTrunk++; break }
@@ -183,6 +185,7 @@ class FollowBehaviorTest {
         if (lim.forest) {
             need(st.inTrunk == 0, "the orb was inside a trunk")
             need(st.longestStall <= lim.stall, "the orb stuck for ${st.longestStall} s")
+            need(st.longestCrawl <= 1.0, "the orb crawled at under half his pace for ${"%.2f".format(st.longestCrawl)} s")
         }
         return out
     }
@@ -401,11 +404,11 @@ class FollowBehaviorTest {
     }
 
     /**
-     * He turns sharply left (65 deg in 1.5 s) and then runs straight while the orb is far ahead: the orb used to go on along its line, end up abeam and
-     * then behind, and the run was over ("the orb was lost", 34 m). The aim now bends far enough towards his heading: it stays well inside the limit.
+     * He turns sharply away (65 deg in 1.5 s) while the orb is far ahead. Then either he steers back after it, as a player does: the orb must not be
+     * lost; or he never looks for it again (he runs straight on): that is his doing, and the run may end, but only once it is past FOLLOW_FAIL.
      */
-    @Test fun orbIsNotLostWhenTheRunnerTurnsAway() {
-        for (side in listOf(-1.0, 1.0)) {
+    @Test fun orbIsNotLostWhenTheRunnerTurnsAwayAndBack() {
+        for (side in listOf(-1.0, 1.0)) for (comesBack in listOf(true, false)) {
             val s = Simulation()
             s.reset(Difficulty.values()[0], GameMode.FOLLOW, Phase.MENU)
             beginRun(s)
@@ -415,16 +418,101 @@ class FollowBehaviorTest {
             s.foIntro = false; s.foAge = 20.0; s.phase = Phase.RUNNING
             s.fox = 0.0; s.foz = -17.0; s.foh = 0.0; s.fov = runnerPace(s)
             s.foStuckT = 0.0; s.foPx = s.fox; s.foPz = s.foz
-            var worst = 0.0
+            var steer = 0.0; var worst = 0.0
             for (i in 0 until 60 * 25) {
                 val t = i * dt
                 if (t in 3.0..4.5) s.heading += side * 1.13 * dt          // 65 deg in 1.5 s
-                stepSimulation(s, 0.0, dt)
+                if (comesBack && t > 4.5) steer = steerFor(s, steer)
+                stepSimulation(s, steer, dt)
                 if (s.phase != Phase.RUNNING) break
                 worst = max(worst, hypot(s.fox - s.x, s.foz - s.z))
             }
-            assertTrue("the orb got ${"%.1f".format(worst)} m away (side $side)", worst < 28.0 && s.phase == Phase.RUNNING)
+            if (comesBack) assertTrue("the orb was lost although he came back after it (worst gap ${"%.1f".format(worst)} m, side $side)", s.phase == Phase.RUNNING)
+            else assertTrue("the run ended before the orb was past the limit (side $side)", s.phase == Phase.RUNNING || worst > FOLLOW_FAIL)
         }
+    }
+
+    /**
+     * The run log (2x lost while following): after a catch the orb ran off to 23-25 m and then kept exactly his top pace, so the gap never closed and
+     * one small turn at 25 m ended the run. Far ahead it now eases off: a runner at the top pace who runs straight after it closes in.
+     */
+    @Test fun farOrbLetsTheRunnerCloseIn() {
+        for (d in Difficulty.values()) {
+            val s = Simulation()
+            s.reset(d, GameMode.FOLLOW, Phase.MENU)
+            beginRun(s)
+            s.trees = emptyList()
+            val lv = levelOf(d)
+            s.x = 0.0; s.z = 0.0; s.heading = 0.0; s.distance = (lv.maxSpeed - BASE_SPEED) * lv.accel + 60.0
+            s.foIntro = false; s.foAge = 30.0; s.phase = Phase.RUNNING
+            s.fox = 0.0; s.foz = -25.0; s.foh = 0.0; s.fov = runnerPace(s)
+            s.foStuckT = 0.0; s.foPx = s.fox; s.foPz = s.foz
+            var steer = 0.0
+            for (i in 0 until 60 * 12) {
+                steer = steerFor(s, steer)
+                stepSimulation(s, steer, dt)
+                assertTrue("${d.name}: the run ended", s.phase == Phase.RUNNING)
+            }
+            val gap = hypot(s.fox - s.x, s.foz - s.z)
+            assertTrue("${d.name}: still ${"%.1f".format(gap)} m ahead after 12 s at the top pace", gap < 19.0)
+        }
+    }
+
+    /** Past FOLLOW_FAIL with him heading straight at it the run goes on for FOLLOW_LOST_GRACE; heading the other way it is over within FOLLOW_LOST_TURN. */
+    @Test fun lostOnlyWhenNotFollowing() {
+        fun secondsUntilLost(heading: Double): Double {
+            val s = Simulation()
+            s.reset(Difficulty.values()[1], GameMode.FOLLOW, Phase.MENU)
+            s.phase = Phase.RUNNING; s.x = 0.0; s.z = 0.0; s.heading = heading
+            s.fox = 0.0; s.foz = -(FOLLOW_FAIL + 1.0)
+            var t = 0.0
+            while (t < 10.0) { if (followOrbLost(s, dt)) return t; t += dt }
+            return 99.0
+        }
+        assertTrue(secondsUntilLost(0.0) >= FOLLOW_LOST_GRACE - 2 * dt)
+        assertTrue(secondsUntilLost(PI) <= FOLLOW_LOST_TURN + 2 * dt)
+        val s = Simulation(); s.reset(Difficulty.values()[1], GameMode.FOLLOW, Phase.MENU)
+        s.fox = 0.0; s.foz = -(FOLLOW_FAIL_HARD + 1.0)
+        assertTrue("past the hard limit it is lost at once", followOrbLost(s, dt))
+    }
+
+    /**
+     * The ghost dash slips between trunks, not through one (the playtest: after a wedge it went through the middle of a trunk). Over whole runs on
+     * the dense levels the orb's centre is never inside the bark during a dash, except when it was pinned between touching trunks (foGhostThrough).
+     */
+    @Test fun ghostDashGoesBetweenTrunksNotThroughThem() {
+        var ghostSteps = 0; var inBark = 0
+        for (d in listOf(Difficulty.values()[1], Difficulty.values()[2])) for (seed in 1..8) for (top in listOf(false, true)) {
+            val s = Simulation()
+            s.reset(d, GameMode.FOLLOW, Phase.MENU)
+            beginRun(s)
+            val lv = levelOf(d)
+            s.x = seed * 1731.0 + d.ordinal * 400.0; s.z = -seed * 947.0 - 3.0; s.heading = 0.0
+            s.distance = if (top) (lv.maxSpeed - BASE_SPEED) * lv.accel + 60.0 else 0.0
+            s.foPlan = seed % FOLLOW_PLANS
+            s.fox = s.x + FOLLOW_SIDE; s.foz = s.z + FOLLOW_BEHIND; s.foh = s.heading; s.foLat0 = FOLLOW_SIDE
+            s.foPx = s.fox; s.foPz = s.foz
+            var kx = Int.MIN_VALUE; var kz = Int.MIN_VALUE; var steer = 0.0
+            for (i in 0 until 60 * 60) {
+                val cx = floor(s.x / CELL).toInt(); val cz = floor(s.z / CELL).toInt()
+                if (cx != kx || cz != kz) { kx = cx; kz = cz; s.trees = treesAround(cx, cz, lv.treeGap) }
+                s.powerUp = PowerUpType.GHOST; s.powerUpTime = 0.0
+                steer = steerFor(s, steer)
+                stepSimulation(s, steer, dt)
+                if (s.phase == Phase.FALLING || s.phase == Phase.FALLEN) break
+                if (s.phase != Phase.RUNNING || s.foGhost <= 0.0) continue
+                ghostSteps++
+                if (s.foGhostThrough) continue
+                for (t in s.trees) {
+                    if (abs(t.x - s.fox) > 4.0 || abs(t.z - s.foz) > 4.0) continue
+                    val (cx2, cz2) = t.collisionRadii
+                    val ex = (s.fox - t.x) / (cx2 - 0.16); val ez = (s.foz - t.z) / (cz2 - 0.16)   // the bark (the collision edge less PLAYER_COLLISION_RADIUS)
+                    if (sqrt(ex * ex + ez * ez) < 1.0) { inBark++; break }
+                }
+            }
+        }
+        println("FOLLOW GHOST dash steps=$ghostSteps in the bark (not pinned)=$inBark")
+        assertTrue("the dash went into the bark $inBark steps of $ghostSteps", inBark == 0)
     }
 
     /**
@@ -492,5 +580,119 @@ class FollowBehaviorTest {
             if (abs(w) > 0.2) { if (last * w < 0.0) reversals++; last = w }
         }
         assertTrue("the orb reversed its turn $reversals times while passing the trunks", reversals <= 6)
+    }
+
+    /**
+     * The run log of 17:45: the intro handed the orb over with a trunk 2 m in front of it; it ran straight up to it, stopped, dashed through the trunks
+     * 70 deg aside and then circled the trunk. Now it looks at once, takes the sharp arc when cornered and brakes for it: no dash, no standstill, and it goes on ahead of him.
+     */
+    @Test fun handoverInFrontOfATrunkGoesRoundIt() {
+        for (dxTree in doubleArrayOf(-0.3, 0.0, 0.3)) {
+            val s = Simulation()
+            s.reset(Difficulty.values()[2], GameMode.FOLLOW, Phase.MENU)
+            beginRun(s)
+            s.phase = Phase.RUNNING; s.x = 0.0; s.z = 0.0; s.heading = 0.0; s.distance = 0.0
+            s.trees = listOf(Tree(dxTree, -14.0, 1.2, "t"))   // (its berth starts ~2 m in front of the orb, as in the log: free = 2 m)
+            s.foIntro = true; s.foKicked = true; s.foIntroT = FOLLOW_INTRO_TIME
+            s.fox = 0.0; s.foz = -10.0; s.foh = 0.0; s.fov = runnerPace(s)
+            var ghost = false; var slowT = 0.0; var px = s.fox; var pz = s.foz
+            var steer = 0.0
+            for (i in 0 until 60 * 3) {
+                steer = steerFor(s, steer)
+                stepSimulation(s, steer, dt)
+                if (s.phase != Phase.RUNNING) break
+                if (s.foGhost > 0.0) ghost = true
+                if (i > 0 && hypot(s.fox - px, s.foz - pz) / dt < 3.0) slowT += dt
+                px = s.fox; pz = s.foz
+            }
+            val ahead = (s.fox - s.x) * -sin(s.heading) + (s.foz - s.z) * -cos(s.heading)
+            assertTrue("tree at x=$dxTree: it dashed through the trunks", !ghost)
+            assertTrue("tree at x=$dxTree: it was nearly at a standstill (< 3 m/s) for ${"%.2f".format(slowT)} s", slowT < 0.25)
+            assertTrue("tree at x=$dxTree: not ahead of him after 3 s (${"%.1f".format(ahead)} m)", ahead > 5.0)
+        }
+    }
+
+    /**
+     * The run log of 20:04: he caught the orb (Boost), it braked for a trunk ahead, he ran through it and past it, and two planned ways "away from him"
+     * sent it off to his side, 30 m out of sight: lost. After a catch it runs off straight ahead of him for FOLLOW_RUNOFF_STRAIGHT s (with a runner who
+     * steers after it, never more than 70 deg off his heading then, trunks dodged included; afterwards it winds again); it is in front of him (4 m+) again within 5 s (with a runner who steers
+     * after it), and it is never lost.
+     * Just caught: a runner who runs straight on and one who steers after it. Beside or behind him (it cannot get there by being run past any more,
+     * see followOrbCannotBeRunPast, but a trunk can put it there): a runner who steers after it. In the Hard forest, at the top pace.
+     */
+    @Test fun afterACatchOrOvertakeItComesBackInFront() {
+        val d = Difficulty.HARD; val lv = levelOf(d)
+        var worstBack = 0.0; var worstRunOff = 0.0
+        for (seed in 1..10) for (follow in listOf(false, true)) for (start in listOf("caught", "behind", "abeam")) {
+            if (!follow && start != "caught") continue
+            val s = Simulation()
+            s.reset(d, GameMode.FOLLOW, Phase.MENU)
+            beginRun(s)
+            s.phase = Phase.RUNNING
+            s.x = seed * 1731.0 + 57.0; s.z = -seed * 947.0 - 3.0; s.heading = 0.3 * (seed % 5 - 2); s.distance = (lv.maxSpeed - BASE_SPEED) * lv.accel + 80.0
+            s.foIntro = false; s.foAge = 30.0; s.foPlan = seed % FOLLOW_PLANS
+            val fx = -sin(s.heading); val fz = -cos(s.heading); val rx = cos(s.heading); val rz = -sin(s.heading)
+            val side = if (seed % 2 == 0) 1.0 else -1.0
+            val (a, b) = when (start) { "caught" -> 2.5 to 0.0; "behind" -> -3.0 to 1.0 * side; else -> 0.0 to 3.0 * side }
+            s.fox = s.x + fx * a + rx * b; s.foz = s.z + fz * a + rz * b; s.foh = s.heading; s.fov = runnerPace(s)
+            if (start == "caught") { s.powerUp = PowerUpType.BOOST; s.powerUpTime = 0.0; s.foCaughtT = 0.0; s.catches = 1 }
+            s.foPx = s.fox; s.foPz = s.foz
+            var kx = Int.MIN_VALUE; var kz = Int.MIN_VALUE; var steer = 0.0
+            var outT = 0.0; var backT = 0.0
+            for (i in 0 until 60 * 10) {
+                val cx = floor(s.x / CELL).toInt(); val cz = floor(s.z / CELL).toInt()
+                if (cx != kx || cz != kz) { kx = cx; kz = cz; s.trees = treesAround(cx, cz, lv.treeGap) }
+                s.powerUp = PowerUpType.GHOST; s.powerUpTime = 0.0   // (he goes through the trunks and does not bounce off them: only the orb is tested)
+                if (follow) steer = steerFor(s, steer)
+                stepSimulation(s, steer, dt)
+                assertTrue("seed $seed $start follow=$follow: lost (gap ${"%.1f".format(hypot(s.fox - s.x, s.foz - s.z))} m)", s.phase == Phase.RUNNING)
+                if (!follow && hypot(s.fox - s.x, s.foz - s.z) > 20.0) break   // (a runner who never steers after it may lose it later on: only the comeback counts)
+                if (s.foCaughtT >= 0.0) continue
+                val ahead = (s.fox - s.x) * -sin(s.heading) + (s.foz - s.z) * -cos(s.heading)
+                if (ahead < 4.0) outT += dt else outT = 0.0
+                backT = max(backT, outT)
+                if (follow && s.foRunT > FOLLOW_CATCH_RUN - FOLLOW_RUNOFF_STRAIGHT && s.foPathN == 0 && s.foGhost <= 0.0) worstRunOff = max(worstRunOff, abs(wrap(s.foh - s.heading)))
+            }
+            if (follow) worstBack = max(worstBack, backT)   // (a runner who never steers, going through the trunks with the Ghost orb, can leave it beside him in a thicket for longer: there only "not lost" counts)
+        }
+        println("FOLLOW regain: longest not in front of him ${"%.2f".format(worstBack)} s, widest heading off his while running off straight ${"%.0f".format(Math.toDegrees(worstRunOff))} deg")
+        assertTrue("it was not in front of him for ${"%.2f".format(worstBack)} s", worstBack < 5.0)
+        assertTrue("running off straight after the catch it turned ${"%.0f".format(Math.toDegrees(worstRunOff))} deg off his heading", worstRunOff < Math.toRadians(70.0))
+    }
+
+    /**
+     * It cannot be run past (the playtest: "it must not even be possible to overtake it"; the run log of 20:04: just caught with the Boost orb, it braked
+     * for a trunk, he ran through it and past it). In the Hard forest at the top pace: just caught (he has the Boost orb, +25 %), or 4 m in front of him
+     * with no orb in his hands; he steers straight at it the whole time. It is never behind him.
+     */
+    @Test fun followOrbCannotBeRunPast() {
+        val d = Difficulty.HARD; val lv = levelOf(d)
+        var worst = 99.0
+        for (seed in 1..12) for (caught in listOf(true, false)) {
+            val s = Simulation()
+            s.reset(d, GameMode.FOLLOW, Phase.MENU)
+            beginRun(s)
+            s.phase = Phase.RUNNING
+            s.x = seed * 1731.0 + 57.0; s.z = -seed * 947.0 - 3.0; s.heading = 0.3 * (seed % 5 - 2); s.distance = (lv.maxSpeed - BASE_SPEED) * lv.accel + 80.0
+            s.foIntro = false; s.foAge = 30.0; s.foPlan = seed % FOLLOW_PLANS
+            val gap0 = if (caught) 2.9 else 4.0
+            s.fox = s.x - sin(s.heading) * gap0; s.foz = s.z - cos(s.heading) * gap0; s.foh = s.heading; s.fov = runnerPace(s)
+            if (caught) { s.powerUp = PowerUpType.BOOST; s.powerUpTime = 0.0; s.foCaughtT = 0.0; s.catches = 1 }
+            s.foPx = s.fox; s.foPz = s.foz
+            var kx = Int.MIN_VALUE; var kz = Int.MIN_VALUE; var steer = 0.0
+            for (i in 0 until 60 * 4) {
+                val cx = floor(s.x / CELL).toInt(); val cz = floor(s.z / CELL).toInt()
+                if (cx != kx || cz != kz) { kx = cx; kz = cz; s.trees = treesAround(cx, cz, lv.treeGap) }
+                if (!caught) { s.powerUp = PowerUpType.GHOST; s.powerUpTime = 0.0 }   // (no Boost: he goes through the trunks at his top pace, the hardest case)
+                else s.powerUpTime = 0.0                                              // (the Boost orb lasts: +25 % the whole time)
+                steer = steerFor(s, steer)
+                stepSimulation(s, steer, dt)
+                if (s.phase != Phase.RUNNING) break
+                val ahead = (s.fox - s.x) * -sin(s.heading) + (s.foz - s.z) * -cos(s.heading)
+                worst = minOf(worst, ahead)
+                assertTrue("seed $seed caught=$caught: he ran past it at ${"%.2f".format(i * dt)} s (it is ${"%.1f".format(-ahead)} m behind him)", ahead > -0.5)
+            }
+        }
+        println("FOLLOW guard: the least it was ahead of him ${"%.2f".format(worst)} m")
     }
 }
