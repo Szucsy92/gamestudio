@@ -44,12 +44,15 @@ saját renderelője fut (GameRenderer, Meshes, Shaders, PostFx, Simulation – p
   fekete lyuk stb. a játék shadereivel), a többi réteg rejtve. A gömböknél és az ereklyéknél a panel tetején változat választható
   (Mind / Fagyasztó / Szellem / Lökéshullám, ill. Mind / Spórás spirál / Tündérgyűrű); az ereklyefajtát a gamegen a `relicShown()`
   elejére tett szűrővel rejti. A követő gömb a Kód fülön van. A saját (kézzel rajzolt) előnézet csak beépített játék nélkül fut.
+  Az elem körül az, ami a játék elem-nézőjében (galéria) is: a talaj mindig, a gömbök, a Követő gömb, a kapuk, a napkapu, az ereklyék és
+  a fekete lyuk mellett az erdő is (törzsek, lombozat, árnyékfoltok) – nem lebegnek a semmiben; a fények, a pollen és a pára nem
+  (`soloContext` a `ui/StudioScreen.kt`-ben).
 - **Éles kép**: a játék menüje elmosást, glitch-et és mélységélességet tesz a képre; a stúdió kamerájával ezek ki vannak kapcsolva
   (a gamegen `StudioHook.force("sharp")` kapcsolót tesz az Effects és a PostFx kódjába). Futás közben (▶) a játék saját effektjei látszanak.
 - **Kamera**: egy célra (vagy egy elem megnyitásakor) a kamera úgy áll be, hogy az elem egészében látsszon (a fa a törzse
   magasságából, a napkapu felülről), és abból az irányból, ahonnan a legkevesebb fa takarja.
 - **Elemek fül** (beépített játéknál): a játék céljai (Erdő, Fa, Gömbök, Gömb: …, Követő gömb, Kapu, Napkapu, Ereklye …, Fekete lyuk)
-  – egy koppintás a kamerát az elemre állítja (a gömböket és a követőt a futó elé teszi), alatta az elem számai. *Elem külön*
+  – egy koppintás a kamerát az elemre állítja (a gömböket a futó elé, a követőt a galéria ligetébe teszi), alatta az elem számai. *Elem külön*
   bekapcsolva csak a kiválasztott elem látszik. Nyitott fióknál az elem a kép felső, látható részére kerül.
 - **Kapcsolók**: a be/ki gombok mellett kis kapcsoló mutatja az állapotot (zöld, jobbra = bekapcsolva).
 - **Takarás nélkül**: egy elem kiválasztásakor (és forgatás közben is) a kamera és az elem közötti fák eltűnnek – a játék saját
@@ -122,6 +125,12 @@ Ezt a kódot **nem fordítottam le** (nem volt Android SDK / Kotlin-fordító); 
 A web változat addig a referencia marad; ha a natív változat eléri a paritást, a `src/` törölhető.
 
 ## Követő gömb a stúdióban
+Ugyanaz a jelenet, mint a játék elem-nézőjében (fejlesztői beállítások → Elemek → *Follow orb*): a gömb a kiinduló helyhez (`Gallery.locate`)
+legközelebbi sűrű liget nyitott pontján lebeg (`Gallery.groveCentre`: a legtöbb törzs 14 m-en belül, egy sem 4 m-en belül), a fák körülötte
+állnak (6,5 m-es tisztás), a kamera a galéria irányából (0,6 rad) 4,2 m-ről nézi. A futó – és vele a lámpa – 6 m-re áll a gömbtől a kamera
+felőli oldalon, ahogy a galéria lámpája. A zúgása végig szól (a kamera a fül, a távolság 0,6-szorosa), koppintáskor és a lencse-rándulásnál
+felerősödik; a lencse-rándulás képernyő-glitche is látszik, mint a galériában (`StudioHook.followShow`, `hoverDrone`, `groveSpot` a
+`glue/EmbeddedGame.kt.txt`-ben).
 A helyén lebeg. Koppintásra szétcsúszik és összeáll, mint elkapáskor, a lencse rándul (a hangjával), és a kamerától elfelé egy látható fához szalad,
 gyorsan, közel a kéreghez megkerüli, és visszajön a helyére (a játék elem-nézőjének útja: `Gallery.fleePath`, `Gallery.Flee`). Közben szól a zúgása.
 Mindig egy fát kerül meg: a fát a rálátás miatt elrejtett fák közül is választhatja, és az a fa a futás alatt látszik (`Flee.round`, a stúdió nem rejti el).

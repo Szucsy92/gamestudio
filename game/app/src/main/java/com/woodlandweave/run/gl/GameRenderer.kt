@@ -70,7 +70,7 @@ class GameRenderer(private val context: Context, private val engine: GameEngine)
         val WORM_COUNTS = intArrayOf(260, 3, 5)
         const val FOV = 72f
         // Dynamic resolution: start close to the device's own pixel density and only give ground when 60 fps is lost.
-        const val MIN_DENSITY = 1.0f
+        const val MIN_DENSITY = 0.8f
         const val START_DENSITY = 1.5f
         const val TREE_SWAY = .15f
         /**
@@ -602,6 +602,8 @@ class GameRenderer(private val context: Context, private val engine: GameEngine)
 
         // At the held 30 fps every frame looks "slow" to the scaler (it measures against 60): it must not take that for load and cut the resolution.
         if (!idleCap && scaler.tick(dt)) post.setScale(scaler.density / surfaceDensity)
+        PerfStatus.eased = pp.lite > 0 || scaler.density < scaler.topDensity - 0.01f
+        post.setMsaa(if (pp.lite >= 4) 1 else 2)   // (lite 4: the multisampled target goes too, the biggest single cost on a weak GPU)
         encode = if (post.linear) 0f else 1f
         camFwdX = -view[2]; camFwdY = -view[6]; camFwdZ = -view[10]
         System.arraycopy(vp, 0, pp.vp, 0, 16); System.arraycopy(proj, 0, pp.proj, 0, 16)
@@ -627,7 +629,7 @@ class GameRenderer(private val context: Context, private val engine: GameEngine)
         cullBehind = pgate == null
         // Forest.
         if (!shadowActive) shadowValid = false
-        val shadowDue = shadowActive && (!shadowValid || (++shadowTick % SHADOW_EVERY) == 0)
+        val shadowDue = shadowActive && (!shadowValid || (++shadowTick % (if (pp.lite >= 3) SHADOW_EVERY + 1 else SHADOW_EVERY)) == 0)
         fillInstances(s, cam, shadowDue)
         val smap = shadow
         if (smap != null && shadowActive) {
@@ -722,7 +724,9 @@ class GameRenderer(private val context: Context, private val engine: GameEngine)
             scene(litProg)
             val g = e.ghostK.toFloat()
             bindMaps(barkTex, barkN, barkR)
-            if (feat.wind) setSway(litProg, TREE_SWAY, 0f, 0f)
+            // (the sway is also dropped by the first low-end level: it is not seen while running)
+            val sway = feat.wind && e.settings.treeSway && pp.lite < 1
+            if (sway) setSway(litProg, TREE_SWAY, 0f, 0f)
             // The merged trunk/roots/limbs are closed outward-facing tubes. Cull their back faces in
             // both normal and ghost rendering so translucent power-ups cannot reveal hidden limb backs.
             GL.glEnable(GL.GL_CULL_FACE)
@@ -756,7 +760,7 @@ class GameRenderer(private val context: Context, private val engine: GameEngine)
             material(litProg, Palette.crown, mode = 5, rough = .9f)
             CROWN_KINDS.forEach { kind -> meshes[kind].draw(bufs[kind], counts[kind]) }
             CROWN_FAR_KINDS.forEach { kind -> meshes[kind].draw(bufs[kind], counts[kind]) }
-            if (feat.wind) setSway(litProg, 0f, 0f, 0f)    // everything drawn after the trees stays put
+            if (sway) setSway(litProg, 0f, 0f, 0f)    // everything drawn after the trees stays put
             GL.glDisable(GL.GL_CULL_FACE)
         }
 
@@ -1467,6 +1471,7 @@ class GameRenderer(private val context: Context, private val engine: GameEngine)
             val dist = sqrt(dx * dx + dz * dz)
             if (dist > reach) continue
             if (cullBehind && (dx * fwx + dz * fwz) / fl < -12) continue
+            if (thinnedFar(p, dist, reach)) continue   // (low-end level 3: every other tree out in the fog edge is not drawn, its shadow stays below)
             var dissolving = false; var k = 0.0
             val age = s.elapsed - p.clearedAt   // -infinity for a tree the shockwave never touched
             if (age >= SHOCKWAVE_DISSOLVE) continue
@@ -1511,7 +1516,8 @@ class GameRenderer(private val context: Context, private val engine: GameEngine)
             for (p in (if (pass == 0) props else shadowRing)) {
                 val dx = p.x - cam.ex; val dz = p.z - cam.ez
                 val dist = sqrt(dx * dx + dz * dz)
-                if (pass == 0 && dist <= reach && (!cullBehind || (dx * fwx + dz * fwz) / fl >= -12)) continue   // already in the visible set
+                if (pass == 1 && pp.lite >= 2 && thinBit(p) == 1) continue   // (low-end level 2: half the trees that only cast shadows from beyond the window; the same half every frame, so no shadow flickers)
+                if (pass == 0 && dist <= reach && !thinnedFar(p, dist, reach) && (!cullBehind || (dx * fwx + dz * fwz) / fl >= -12)) continue   // already in the visible set
                 // A tree the shockwave has taken away casts no shadow from the window or the shadow ring either (a visible dissolving
                 // tree is in the visible set above, moved). One still standing, even if already marked for the wave, keeps its shadow.
                 if (dist > extraReach || s.elapsed >= p.clearedAt) continue
@@ -1527,6 +1533,12 @@ class GameRenderer(private val context: Context, private val engine: GameEngine)
         System.arraycopy(counts, 0, shadowCounts, 0, KINDS)
         System.arraycopy(vis, 0, counts, 0, KINDS)
     }
+
+    /** A fixed half of the trees, picked by where they stand (not by their order, which changes as the window moves). */
+    private fun thinBit(p: Prop): Int = (p.x * 7.31 + p.z * 13.17).toInt() and 1
+
+    /** Low-end level 3: the far edge of the fog (beyond 85% of the reach) draws only half of its trees; they still cast their shadow. */
+    private fun thinnedFar(p: Prop, dist: Double, reach: Double): Boolean = pp.lite >= 3 && dist > reach * 0.85 && thinBit(p) == 1
 
     private fun smoothRange(x: Double, a: Double, b: Double): Double {
         if (x <= a) return 0.0
@@ -2056,43 +2068,63 @@ class GameRenderer(private val context: Context, private val engine: GameEngine)
      * on sustained frame-time pressure, then takes the mildest effects away. Only the effect target is resized.
      */
     private inner class Scaler {
-        var density = minOf(START_DENSITY, surfaceDensity)
+        // A device that reports itself as low-memory or has few cores starts lower and with the mildest effects trimmed, so it does not
+        // spend its first seconds (the visible stutter) finding that out.
+        private val weak = (context.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager)?.let {
+            it.isLowRamDevice || (Runtime.getRuntime().availableProcessors() <= 4 && it.memoryClass <= 192)
+        } ?: false
+        // What this device settled at last time (the level it held without hitching for a while): the next start begins there, so it does not
+        // re-learn it with a stutter every launch. It is only a start: the scaler keeps adapting, and probes upwards again after a couple of minutes.
+        private val prefs = context.getSharedPreferences("perf", Context.MODE_PRIVATE)
+        private val savedDensity = prefs.getFloat("density", 0f)
+        private val savedLite = prefs.getInt("lite", -1)
+        val topDensity = minOf(if (weak) 1.0f else START_DENSITY, surfaceDensity)
+        var density = if (savedDensity > 0f) savedDensity.coerceIn(minOf(MIN_DENSITY, surfaceDensity), topDensity) else topDensity
+        private var started = false   // (pp is built after the scaler: the first tick applies the start level)
+        private var saveIn = -1.0
+        private var settle = 2.5      // the first moments (the world being built, shaders warming up) are not held against the device
+        private fun changed() { saveIn = 12.0 }   // written once the level has stood for 12 s
         private val minDensity = minOf(MIN_DENSITY, surfaceDensity)
         private var avg = 1.0 / 60
         private var slowFor = 0.0
         private var fastFor = 0.0
-        private var cooldown = 6.0
-        private val maxDensity = minOf(START_DENSITY, surfaceDensity)
-        private var ceiling = maxDensity
-        private var ceilingHold = 0.0
+        private var cooldown = 3.0
+        private val maxDensity = topDensity
+        private var ceiling = density
+        private var ceilingHold = if (density < topDensity) 120.0 else 0.0
 
         /** @return true when [density] changed. */
         fun tick(dt: Double): Boolean {
+            if (!started) { started = true; pp.lite = if (savedLite >= 0) savedLite.coerceIn(0, 4) else if (weak) 2 else 0 }
             val d = dt.coerceIn(0.002, 0.25)
-            avg += (d - avg) * 0.05
+            avg += (d - avg) * 0.1
+            if (saveIn >= 0) { saveIn -= d; if (saveIn < 0) prefs.edit().putFloat("density", density).putInt("lite", pp.lite).apply() }
+            if (settle > 0) { settle -= d; avg = 1.0 / 60; return false }
             cooldown = max(0.0, cooldown - d)
             if (ceilingHold > 0) { ceilingHold -= d; if (ceilingHold <= 0) ceiling = maxDensity }
             val budget = 1.0 / 60
             if (avg > budget * 1.38) { slowFor += d; fastFor = 0.0 }
             else if (avg < budget * 1.12) { fastFor += d; slowFor = 0.0 }
             else { slowFor = 0.0; fastFor = 0.0 }
-            if (slowFor > 1.5 && density > minDensity + 0.01f) {
+            if (slowFor > 0.7 && density > minDensity + 0.01f) {
                 ceiling = max(minDensity, density - 0.01f); ceilingHold = 90.0
                 // Far from 60 fps: a bigger step, so fewer of the (hitching) render-target rebuilds are needed.
                 density = max(minDensity, density - (if (avg > budget * 1.9) 0.25f else 0.125f))
-                slowFor = 0.0; cooldown = 10.0; avg = budget
+                slowFor = 0.0; cooldown = 10.0; avg = budget; changed()
                 return true
             }
             // Already at the lowest resolution and still too slow: take the mildest effects away, one level at a time
             // (shorter beam march, then no depth of field / motion blur). A device that holds 60 fps never gets here.
-            if (slowFor > 3.0 && density <= minDensity + 0.01f && pp.lite < 2) {
-                pp.lite++
+            if (slowFor > 1.5 && density <= minDensity + 0.01f && pp.lite < 4) {
+                pp.lite++; changed()
                 slowFor = 0.0; avg = budget
                 return false
             }
             val cap = minOf(maxDensity, ceiling)
+            // A stretch of easy frames gives the trimmed effects back, one level at a time, once the resolution is back up too.
+            if (fastFor > 8.0 && pp.lite > 0 && density >= minOf(maxDensity, ceiling) - 0.01f) { pp.lite--; changed(); fastFor = 0.0; return false }
             if (fastFor > 5.0 && cooldown <= 0.0 && density < cap - 0.01f) {
-                density = minOf(cap, density + 0.125f)
+                density = minOf(cap, density + 0.125f); changed()
                 fastFor = 0.0; cooldown = 3.0
                 return true
             }

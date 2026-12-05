@@ -67,11 +67,10 @@ private val RULES: List<Rule> = listOf(
     r("trees", "Simulation.kt", "Simulation", "TREE_.*"),
     r("ground", "Simulation.kt", "Simulation", "CELL|RADIUS|FOG_END"),
     r("runner", "Simulation.kt", "Simulation"),
-    r("orbs", "Simulation.kt", "Tuning", "boostFx"),
     r("runner", "Simulation.kt", "Tuning"),
     // Simulation: függvények
     r("follow", "Simulation.kt", "Simulation\\.(stepFollowOrb|orbDart|orbFreeRun|orbEscape|orbClearance|keepOrbOutOfTrunks.*|followCurve|introEval|placeIntroOrb|nudgeIntroOrb|restartLoopWindow|orbCatchable|orbCloseness|placeSurviveOrb|nextSurviveSide|introNudgeSpring|introForecastLead)"),
-    r("orbs", "Simulation.kt", "Simulation\\.(placePowerUp|collectPowerUp|shockwave.*|inShockwave|sweepShockwave|boostFxEnvelope)"),
+    r("orbs", "Simulation.kt", "Simulation\\.(placePowerUp|collectPowerUp|shockwave.*|inShockwave|sweepShockwave)"),
     r("relics", "Simulation.kt", "Simulation\\.secretsAround"),
     r("gates", "Simulation.kt", "Simulation\\.(gatesAround|passGate|surviveStage)"),
     r("daygates", "Simulation.kt", "Simulation\\.(dayGatesAround|enterDayGate|stepDive)"),
@@ -154,7 +153,7 @@ private val RULES: List<Rule> = listOf(
     r("audio", "Haptics.kt"),
     r("ui", "ForestUi.kt"),
     // a fejlesztői fül „milyen gyakran fordul elő” értékei az elemekhez tartoznak
-    r("orbs", "SettingsRepo.kt", "DevTuning", "freezer|ghost|shockwave|boost|boostFx"),
+    r("orbs", "SettingsRepo.kt", "DevTuning", "freezer|ghost|shockwave|boost"),
     r("daygates", "SettingsRepo.kt", "DevTuning", "dayGates"),
     r("gates", "SettingsRepo.kt", "DevTuning", "surviveGates"),
     r("holes", "SettingsRepo.kt", "DevTuning", "blackHoles"),

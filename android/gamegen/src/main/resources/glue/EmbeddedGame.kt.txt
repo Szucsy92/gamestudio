@@ -22,6 +22,14 @@ import com.woodlandweave.run.sim.hash
 import com.woodlandweave.run.sim.secretsAround
 import com.woodlandweave.run.sim.gatesAround
 import com.woodlandweave.run.sim.dayGatesAround
+import com.woodlandweave.run.sim.treesAround
+import com.woodlandweave.run.sim.levelOf
+import com.woodlandweave.run.sim.CELL
+import com.woodlandweave.run.sim.SECRET_CLEARING
+import com.woodlandweave.run.sim.GATE_CLEARING
+import com.woodlandweave.run.sim.DAYGATE_CLEARING
+import com.woodlandweave.run.sim.HOLE_CLEARING
+import com.woodlandweave.run.gallery.Gallery
 import com.woodlandweave.run.sim.FOLLOW_CATCH_FX
 import com.woodlandweave.run.sim.BASE_SPEED
 import com.woodlandweave.run.sim.runSpeed
@@ -31,6 +39,7 @@ import com.woodlandweave.run.sim.sweepShockwave
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.sin
@@ -94,6 +103,11 @@ object StudioHook {
 
     /** Easter egg: a Követő gömb menekülése, null = nincs (a gömb a helyén lebeg). */
     @Volatile var flee: Run? = null
+    /**
+     * A Követő gömb bemutatója látszik (Session.showcase("follow")): a zúgása végig szól, mint a játék elem-nézőjében (Gallery), nem csak a
+     * menekülés alatt – a távolság és az oldal a kamerához képest.
+     */
+    @Volatile var followShow = false
     /** A fa, amelyet a Követő gömb éppen megkerül: a takarás-mentesítés ezt nem rejti el, amíg a gömb fut. */
     @Volatile private var keepId: String? = null
 
@@ -139,12 +153,15 @@ object StudioHook {
         GT.tick()
         val cam = camera
         if (cam == null || !cam.free || e.sim.phase != Phase.MENU) {
-            fogPush = 0f; flee = null; keepId = null; waveOn = false; waveIds.clear()
+            fogPush = 0f; flee = null; keepId = null; waveOn = false; waveIds.clear(); followShow = false
             if (droneOn) { droneOn = false; audio?.setOrb(0f, 0f) }
             return
         }
         stepWave(e.sim)
-        flee?.let { f -> stepFlee(e, f) } ?: run { if (droneOn) { droneOn = false; audio?.setOrb(0f, 0f) } }
+        flee?.let { f -> stepFlee(e, f) } ?: run {
+            if (followShow) hoverDrone(e)
+            else if (droneOn) { droneOn = false; audio?.setOrb(0f, 0f) }
+        }
         fogPush = max(0.0, cam.dist - 8.0).toFloat()
         val c = e.camera
         val yaw = cam.yaw; val pitch = cam.pitch; val d = cam.dist
@@ -168,23 +185,38 @@ object StudioHook {
         val t = s.elapsed - f.t0
         val dt = (s.elapsed - f.last).coerceIn(0.0, 0.1); f.last = s.elapsed
         if (!f.kicked && f.flee.kicked(t)) { f.kicked = true; if (s.foKick < 0.0) s.foKick = 0.0; f.burstT = 0.0 }
+        // a menü is lépteti a szimulációt: elkapáskor a futás utáni menekülés ideje (foRunT) elindulna, és elnyomná a lencse-rándulás
+        // képernyő-glitchét; a galériában ez nincs (ott a szimuláció áll), így itt sincs
+        s.foRunT = 0.0
         val going = f.flee.at(t, f.tmp)
         s.fox = f.tmp[0]; s.foz = f.tmp[1]
         if (!going) { flee = null; keepId = null; droneOn = false; audio?.setOrb(0f, 0f); return }
-        // a zúgás: a távolság és az oldal a kamerához képest (a kamera messzebb van, mint egy futó: a távolság 0,6-szorosa)
+        if (f.burstT >= 0) { f.burstT += dt; if (f.burstT > 0.4) f.burstT = -1.0 }
+        drone(e, if (f.burstT >= 0) com.woodlandweave.run.audio.OrbDrone.burst(f.burstT) else 0.0)
+    }
+
+    /** A lebegő Követő gömb zúgása (koppintás előtt és a visszaérkezés után), lökés nélkül. */
+    private fun hoverDrone(e: GameEngine) = drone(e, 0.0)
+
+    /**
+     * A zúgás, mint a játék elem-nézőjében (GameEngine.galleryFrame): a távolság és az oldal a kamerához képest; a kamera messzebb van, mint
+     * egy futó, ezért a távolság 0,6-szorosa (GALLERY_EAR).
+     */
+    private fun drone(e: GameEngine, burst: Double) {
+        val s = e.sim
         val c = e.camera
         val dx = s.fox - c.ex; val dz = s.foz - c.ez
-        val g = hypot(dx, dz) * 0.6
-        if (f.burstT >= 0) { f.burstT += dt; if (f.burstT > 0.4) f.burstT = -1.0 }
-        val burst = if (f.burstT >= 0) com.woodlandweave.run.audio.OrbDrone.burst(f.burstT) else 0.0
+        val g = hypot(dx, dz) * GALLERY_EAR
         val hd = kotlin.math.atan2(-(c.tx - c.ex), -(c.tz - c.ez))
         droneOn = true
         audio?.setOrb(com.woodlandweave.run.audio.OrbDrone.level(g, 0.0, burst), com.woodlandweave.run.audio.OrbDrone.pan(dx * cos(hd) - dz * sin(hd), g))
     }
+    private const val GALLERY_EAR = 0.6
 
     fun startFlee(path: com.woodlandweave.run.gallery.Gallery.Flee, t0: Double) {
         keepId = path.round?.id
-        flee = Run(path, t0)
+        // a koppintáskor is felerősödik a zúgás (a galériában is: gBurstT = 0 a koppintásnál, majd újra a lencse-rándulásnál)
+        flee = Run(path, t0).also { it.burstT = 0.0 }
         unblockTick = 5   // a következő képkockán már látszik a megkerült fa
     }
 
@@ -333,7 +365,9 @@ private class Session(ctx: Context, private val cam: StudioCamera) : LiveSession
         // (mindig mind: a gombok nem tűnnek el attól, hogy éppen a követő vagy egyetlen gömb látszik; a helyet a bemutató adja)
         out += GameTarget("orbs", "Gömbök", s.x, groundHeight(s.x, s.z) + 1.2, s.z - SHOW_DIST, 9.0)
         for (t in PowerUpType.entries) out += GameTarget("orb:${t.name}", "Gömb: ${ORB_LABELS[t.name] ?: t.name.lowercase()}", s.x, groundHeight(s.x, s.z) + 1.2, s.z - SHOW_DIST, 3.2)
-        out += GameTarget("follow", "Követő gömb", s.x, groundHeight(s.x, s.z) + 1.2, s.z - SHOW_DIST, 4.0)
+        // a Követő gömb: bemutató közben ott, ahol lebeg (a galéria ligetében), különben a futó előtt (a bemutató viszi a helyére)
+        if (StudioHook.followShow) out += GameTarget("follow", "Követő gömb", s.fox, groundHeight(s.fox, s.foz) + 1.2, s.foz, 4.2, 0.12)
+        else out += GameTarget("follow", "Követő gömb", s.x, groundHeight(s.x, s.z) + 1.2, s.z - SHOW_DIST, 4.2, 0.12)
         holesAround(s.x, s.z, s.universe).minByOrNull { hypot(it.x - s.x, it.z - s.z) }?.let {
             out += GameTarget("hole", "Fekete lyuk", it.x, groundHeight(it.x, it.z) + 1.6, it.z, 24.0, 0.12)
         }
@@ -378,7 +412,8 @@ private class Session(ctx: Context, private val cam: StudioCamera) : LiveSession
             else -> 4.0
         }
         // a gömbök sorait szemből (a sorok előtt állva) – a takaró fákat úgyis elrejti; minden más: a legkevésbé takart irányból
-        cam.yaw = if (t.id == "orbs") 0.0 else clearYaw(t)
+        // a Követő gömb a galéria irányából (a futó és a lámpa is arról az oldalról: showcase)
+        cam.yaw = when (t.id) { "orbs" -> 0.0; "follow" -> FOLLOW_YAW; else -> clearYaw(t) }
         if (t.id == "runner") return
         // a futó a cél mellé kerül (a világ körülötte épül fel), a cél a kamera előtt marad
         engine.post {
@@ -397,6 +432,7 @@ private class Session(ctx: Context, private val cam: StudioCamera) : LiveSession
         val s = engine.sim
         if (s.phase != Phase.MENU) return null
         StudioHook.flee = null
+        StudioHook.followShow = false
         // Ha a futó egy fekete lyuk, kapu, napkapu vagy ereklye mellett áll (az előző választás odavitte), a bemutató a kiinduló helyre kerül,
         // hogy a gömbök mellett ne maradjon ott az előző elem (Elem külön nélkül sem).
         val busy = holesAround(s.x, s.z, s.universe).any { hypot(it.x - s.x, it.z - s.z) < 70.0 } ||
@@ -430,10 +466,22 @@ private class Session(ctx: Context, private val cam: StudioCamera) : LiveSession
                 else GameTarget(what, "Gömbök", bx, gy, bz - 1.1, if (n >= 5) 10.0 else 7.5, 0.32)
             }
             what == "follow" -> {
-                // a helyén lebeg; koppintásra szétcsúszik és összeáll, elszalad a fák között, majd visszajön (tapAt, StudioHook.stepFlee)
-                engine.post { engine.orbs.clear(); s.fox = bx; s.foz = bz }
+                // Ugyanaz a jelenet, mint a játék elem-nézőjében (Gallery, "Follow orb"): a gömb a kiinduló helyhez (Gallery.locate)
+                // legközelebbi sűrű liget nyitott pontján lebeg (Gallery.groveCentre: a legtöbb törzs 14 m-en belül, egy sem 4 m-en belül),
+                // a fák körülötte állnak (6,5 m-es tisztás), a kamera 4,2 m-ről nézi. A futó (és vele a lámpa) 6 m-re áll tőle a kamera
+                // felőli oldalon, fejmagasságban – mint a galéria lámpája. Koppintásra szétcsúszik és összeáll, a lencse rándul, egy fát
+                // megkerül és visszajön (tapAt, StudioHook.stepFlee); a zúgása végig szól (StudioHook.followShow).
+                val spot = Gallery.locate("follow") ?: Gallery.Spot(homeX, homeZ)
+                val (gx, gz) = groveSpot(spot.x, spot.z)
+                val lx = gx + sin(FOLLOW_YAW) * SHOW_DIST; val lz = gz + cos(FOLLOW_YAW) * SHOW_DIST
+                engine.post {
+                    engine.orbs.clear()
+                    s.x = lx; s.z = lz; s.cell = ""
+                    s.fox = gx; s.foz = gz; s.foh = 0.0; s.fov = 0.0; s.foCaughtT = -1.0
+                }
                 StudioHook.forced = StudioHook.forced + "follow"
-                GameTarget("follow", "Követő gömb", bx, gy, bz, 4.2, 0.12)
+                StudioHook.followShow = true
+                GameTarget("follow", "Követő gömb", gx, groundHeight(gx, gz) + 1.2, gz, 4.2, 0.12)
             }
             else -> null
         }
@@ -441,8 +489,26 @@ private class Session(ctx: Context, private val cam: StudioCamera) : LiveSession
 
     override fun clearShowcase() {
         StudioHook.flee = null
+        StudioHook.followShow = false
         StudioHook.forced = StudioHook.forced - "follow"
         engine.post { if (engine.sim.phase == Phase.MENU) engine.orbs.clear() }
+    }
+
+    /**
+     * A Követő gömb helye: a játék elem-nézőjének ligete (Gallery.groveCentre) a világ fái közül – ugyanazokkal a fákkal, amelyeket a
+     * játék ott felépít (treesAround a szint fasűrűségével; Szabad módban a kapuk, napkapuk, ereklyék és fekete lyukak tisztása nélkül).
+     */
+    private fun groveSpot(x: Double, z: Double): Pair<Double, Double> {
+        val s = engine.sim
+        var trees = treesAround(floor(x / CELL).toInt(), floor(z / CELL).toInt(), levelOf(s.difficulty).treeGap)
+        if (s.mode == GameMode.FREEROAM) {
+            val sec = secretsAround(x, z); val gs = gatesAround(x, z); val dg = dayGatesAround(x, z); val hs = holesAround(x, z, s.universe)
+            trees = trees.filter { t ->
+                sec.all { hypot(t.x - it.x, t.z - it.z) > SECRET_CLEARING } && gs.all { hypot(t.x - it.x, t.z - it.z) > GATE_CLEARING } &&
+                    dg.all { hypot(t.x - it.x, t.z - it.z) > DAYGATE_CLEARING } && hs.all { hypot(t.x - it.x, t.z - it.z) > HOLE_CLEARING }
+            }
+        }
+        return Gallery.groveCentre(trees, x, z)
     }
 
     /**
@@ -562,6 +628,9 @@ private const val TAN_HALF_FOV = 0.7265
 
 /** A bemutató gömbjei ilyen messze a futó előtt (m). */
 private const val SHOW_DIST = 6.0
+
+/** A Követő gömb kamerájának iránya (rad), mint a játék elem-nézőjében (gYaw = 0.6). */
+private const val FOLLOW_YAW = 0.6
 
 /**
  * A gömbök helye a bemutatóban: két sor, 2 m-es közökkel; a hátsó sor 2,2 m-rel hátrébb és fél közzel jobbra tolva,

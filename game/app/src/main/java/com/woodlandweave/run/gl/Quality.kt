@@ -29,11 +29,11 @@ data class FxTuning(
 )
 
 /**
- * The fine-tune sliders: the centre is Medium = FX_NEUTRAL (the designed strength, 1 x), the left end is Low = FX_MIN (0.5 x) and the
+ * The fine-tune sliders: the centre is Medium = FX_NEUTRAL (the designed strength, 1 x), the left end is FX_MIN (0 x: the effect is switched off entirely, and it falls off steeply on the way there, see ForestUi.fxStrength) and the
  * right end is High = FX_MAX (1.5 x, the most any effect gets).
  */
 const val FX_NEUTRAL = 1.0f
-const val FX_MIN = 0.5f
+const val FX_MIN = 0f
 const val FX_MAX = 1.5f
 
 /** Everything a tier switches on. All tunables live here. */
@@ -113,4 +113,9 @@ class Features(val quality: Quality, val depthOk: Boolean = true) {
         // Beams with the shadow map (High) or from the canopy openings only (Low, Medium).
         if (shafts) append(if (shadows) "#define Q_SHAFTS\n" else "#define Q_SHAFTS_LITE\n")
     }
+}
+
+/** What the automatic performance scaler is doing right now, for the settings screen to show (written by the renderer, read by the UI). */
+object PerfStatus {
+    @Volatile var eased = false
 }

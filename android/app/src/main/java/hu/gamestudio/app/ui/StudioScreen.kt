@@ -137,6 +137,9 @@ fun StudioScreen(graph: AppGraph) {
                 // ereklyefajta választva: a másik fajta rejtve
                 .filter { l -> !(l.startsWith("relic:") && soloVariant != null && l != "relic:$soloVariant") }
                 .toSet().takeIf { it.isNotEmpty() }
+                // mint a játék elem-nézőjében (Gallery): a talaj mindig, és az elem körül az erdő (törzsek, lomb, árnyékfoltok) is látszik –
+                // a gömbök, a Követő gömb, a kapuk, az ereklyék és a fekete lyuk nem a semmiben lebegnek; a fények, a pollen és a pára nem
+                ?.let { own -> own + soloContext(id).filter { c -> EmbeddedGame.layers.any { it.id == c } } }
         }
         "custom" -> customLayers.takeIf { it.isNotEmpty() }
         else -> null
@@ -359,6 +362,15 @@ private fun targetElement(id: String): String? = when {
     id.startsWith("secret") -> "relics"
     id == "hole" -> "holes"
     else -> null
+}
+
+/**
+ * "Elem külön": ami az elem mellett látszik, mint a játék elem-nézőjében (Gallery.items rétegei: minden elem a fákkal és az árnyékfoltokkal,
+ * a talaj mindig). A fák és a hangulat (pollen, pára) elemnél csak a talaj; a fák rétegei: törzsek, lombozat, árnyékfoltok.
+ */
+private fun soloContext(element: String): Set<String> = when (element) {
+    "orbs", "follow", "gates", "daygates", "relics", "holes" -> setOf("ground", "trees", "crowns", "shadows")
+    else -> setOf("ground")
 }
 
 /** Be/ki kapcsoló gomb: a felirat mellett egy kis kapcsoló mutatja az állapotot (zöld, jobbra = bekapcsolva). */

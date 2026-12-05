@@ -123,7 +123,7 @@ class SimulationTest {
             assertTrue(closest > FOLLOW_PASS - 0.2)                                       // never through the runner
             val dx = s.fox - s.x; val dz = s.foz - s.z
             val ahead = dx * -kotlin.math.sin(s.heading) + dz * -kotlin.math.cos(s.heading)
-            assertEquals(FOLLOW_START, ahead, 0.7)                                        // in front of him, in the direction he now faces
+            assertEquals(FOLLOW_INTRO_END, ahead, 0.7)                                        // in front of him, in the direction he now faces
         }
     }
 
@@ -619,5 +619,31 @@ class SimulationTest {
         }
         val s = Simulation(); introNudgeSpring(s, 5.0, 5.0, 0.0, 3.0, 1.8, 5.0)
         assertEquals(0.0, s.foIntroNudgeX, 0.0)                                              // a zero step does nothing
+    }
+
+    @Test fun redLightAndThreatStartHalfASecondAfterTheSurviveOrbIsGone() {
+        val rushEnd = SURVIVE_ORB_START + SURVIVE_ORB_TIME
+        assertEquals(rushEnd + SURVIVE_RED_DELAY, LIGHTS_DIE + DARK_PAUSE, 1e-9)
+        val s = Simulation()
+        s.reset(Difficulty.values()[0], GameMode.SURVIVE, Phase.MENU)
+        s.phase = Phase.RUNNING; s.surviveTime = rushEnd + 0.4
+        assertEquals(SurviveStage.DARK, surviveStage(s))
+        s.surviveTime = rushEnd + 0.55
+        assertEquals(SurviveStage.RED, surviveStage(s))
+    }
+
+    @Test fun aFreeroamGateIntoSurviveBringsTheSameOrbIntro() {
+        val s = Simulation()
+        s.reset(Difficulty.values()[0], GameMode.FREEROAM, Phase.MENU)
+        beginRun(s)
+        s.phase = Phase.RUNNING; s.phaseTime = 0.0
+        s.surviveTime = 0.0   // what passing a gate sets
+        var seen = false; var t = 0.0
+        while (t < SURVIVE_ORB_START + SURVIVE_ORB_TIME * 0.5) {
+            stepSimulation(s, 0.0, 1.0 / 60); t += 1.0 / 60
+            if (s.soOn) seen = true
+        }
+        assertTrue("the intro orb is on its way", seen)
+        assertTrue("its lens kick came", s.soKicked)
     }
 }

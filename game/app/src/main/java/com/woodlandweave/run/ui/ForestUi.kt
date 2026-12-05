@@ -5,7 +5,6 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.*
 import androidx.compose.animation.expandVertically
@@ -68,6 +67,7 @@ import com.woodlandweave.run.data.Settings
 import com.woodlandweave.run.gl.FX_MAX
 import com.woodlandweave.run.gl.FX_MIN
 import com.woodlandweave.run.gl.FX_NEUTRAL
+import com.woodlandweave.run.gl.PerfStatus
 import com.woodlandweave.run.gl.GlassState
 import com.woodlandweave.run.gl.GameView
 import com.woodlandweave.run.sim.*
@@ -77,6 +77,7 @@ import com.woodlandweave.run.update.describeUpdateEvent
 import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.math.exp
+import kotlin.math.hypot
 
 // The forest palette and glass look from styles.css.
 // oklch(0.94 .004 290), oklch(0.77 .015 290), oklch(0.36 .009 290 / .3), oklch(0.87 .01 290 / .2)
@@ -93,6 +94,7 @@ private val LocalGlass = staticCompositionLocalOf<GlassState?> { null }
 class Actions(
     val setSound: (Boolean) -> Unit,
     val setHaptics: (Boolean) -> Unit,
+    val setTreeSway: (Boolean) -> Unit,
     val setTouch: (Boolean) -> Unit,
     val setAnyOrientation: (Boolean) -> Unit,
     val setDifficulty: (Difficulty) -> Unit,
@@ -152,6 +154,13 @@ fun ForestApp(engine: GameEngine, gameView: GameView, actions: Actions, updates:
                         val look = uiNow.phase == Phase.MENU || uiNow.phase == Phase.FALLEN || uiNow.pause == PauseState.PAUSED
                         val startX = down.position.x
                         var moved = false
+                        // A run starts only from a real tap beside the panel: not from the strip above or below it, nor the screen edges (the status bar,
+                        // the navigation bar and the back gesture live there), and not from a swipe or a long press.
+                        val dp = density
+                        val inStartZone = startTapZone(down.position.x, down.position.y, size.width.toFloat(), size.height.toFloat(), dp)
+                        val downAt = down.uptimeMillis
+                        var slop = false
+                        var upAt = downAt
                         fun apply(x: Float) {
                             if (look) {
                                 val dx = x - startX
@@ -165,11 +174,14 @@ fun ForestApp(engine: GameEngine, gameView: GameView, actions: Actions, updates:
                         while (true) {
                             val ev = awaitPointerEvent(PointerEventPass.Final)
                             val c = ev.changes.firstOrNull() ?: break
+                            if (ev.changes.size > 1) slop = true
+                            if (hypot(c.position.x - down.position.x, c.position.y - down.position.y) > 12f * dp) slop = true
+                            upAt = c.uptimeMillis
                             if (!c.pressed) break
                             apply(c.position.x)
                         }
                         engine.touch = 0.0
-                        if (look && !moved && uiNow.phase.let { it == Phase.MENU || it == Phase.FALLEN } && uiNow.pause == PauseState.NONE && !settingsNow) engine.start()
+                        if (look && inStartZone && !slop && upAt - downAt <= 450L && !moved && uiNow.phase.let { it == Phase.MENU || it == Phase.FALLEN } && uiNow.pause == PauseState.NONE && !settingsNow) engine.start()
                     }
                 },
         ) {
@@ -178,9 +190,10 @@ fun ForestApp(engine: GameEngine, gameView: GameView, actions: Actions, updates:
             val power = ui.power ?: ui.leavingPower
             if (power != null) PowerFrame(power, active = ui.power != null)
 
-            if (!inGallery && (running || ui.phase == Phase.FALLING)) Hud(ui)
-            if (!inGallery && running && ui.pause == PauseState.NONE && ui.settings.mode == GameMode.FOLLOW) OrbCompass(engine)
-            if (!inGallery && running && ui.pause == PauseState.NONE) PauseButton(onClick = engine::pause)
+            // (the settings panel reaches up to where the HUD is: with it open the HUD is not shown, so the two never overlap)
+            if (!inGallery && !settingsOpen && (running || ui.phase == Phase.FALLING)) Hud(ui)
+            if (!inGallery && !settingsOpen && running && ui.pause == PauseState.NONE && ui.settings.mode == GameMode.FOLLOW) OrbCompass(engine)
+            if (!inGallery && !settingsOpen && running && ui.pause == PauseState.NONE) PauseButton(onClick = engine::pause)
             val panel = when { inGallery -> null; settingsOpen -> PanelKind.SETTINGS; menu -> PanelKind.MENU; paused -> PanelKind.PAUSE; else -> null }
             PanelHost(
                 panel, ui, actions, updates, fxDrag, { fxDrag = it },
@@ -192,6 +205,15 @@ fun ForestApp(engine: GameEngine, gameView: GameView, actions: Actions, updates:
         }
       }
     }
+}
+
+/**
+ * Where a tap may start a run: beside the centred panel (so not the strip above and below it), clear of the screen edges (back gesture) and of the top and
+ * bottom 15% (status bar, navigation bar, their swipes). [density] converts the dp margins.
+ */
+internal fun startTapZone(x: Float, y: Float, w: Float, h: Float, density: Float): Boolean {
+    val centre = w / 2f; val halfPanel = (176f + 14f) * density; val edge = 24f * density
+    return (x < centre - halfPanel || x > centre + halfPanel) && x > edge && x < w - edge && y > h * 0.15f && y < h * 0.85f
 }
 
 // ---- glass pieces ------------------------------------------------------------------------------
@@ -570,6 +592,17 @@ private fun MenuContent(ui: UiState, a: Actions, updates: UpdateController, onSe
         Spacer(Modifier.height(12.dp))
         // The four game modes live here, right where a run starts.
         Seg(listOf(GameMode.CLASSIC to "Classic", GameMode.SURVIVE to "Survive", GameMode.FOLLOW to "Follow", GameMode.FREEROAM to "Freeroam"), s.mode, a.setMode, fill = true)
+        // One line about the mode picked: a new player cannot tell from the name alone what it is.
+        Text(
+            when (s.mode) {
+                GameMode.CLASSIC -> "Run, dodge the trunks, go as far as you can."
+                GameMode.SURVIVE -> "The lights die. Something comes for you in the dark."
+                GameMode.FOLLOW -> "A living light runs ahead. Keep it in sight."
+                GameMode.FREEROAM -> "No rules. Wander and find what the forest hides."
+            },
+            color = Muted, fontSize = 11.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 2.dp),
+        )
         // The difficulty sits right under the modes: three buttons as wide as the four above (3/4 of the row), centred beneath them.
         Spacer(Modifier.height(8.dp))
         Seg(listOf(Difficulty.EASY to "Easy", Difficulty.NORMAL to "Normal", Difficulty.HARD to "Hard"), s.difficulty, a.setDifficulty, fill = true, widthFraction = 0.75f)
@@ -680,12 +713,11 @@ private fun DeveloperBlock(s: Settings, a: Actions) {
         DevSlider("Survive gates", s.dev.surviveGates) { a.setDev("survivegates", it) }
         DevSlider("Black holes", s.dev.blackHoles) { a.setDev("blackholes", it) }
         DevSlider("Secrets", s.dev.secrets) { a.setDev("secrets", it) }
-        DevSlider("Boost screen effect", s.dev.boostFx, max = 200f) { a.setDev("boostfx", it) }
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
             Text(
                 "Reset to default", color = Muted, fontSize = 11.sp,
                 modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable {
-                    for (k in listOf("freezer", "ghost", "shockwave", "boost", "boostfx", "survivegates", "blackholes", "secrets")) a.setDev(k, 100f)
+                    for (k in listOf("freezer", "ghost", "shockwave", "boost", "survivegates", "blackholes", "secrets")) a.setDev(k, 100f)
                     a.setDev("daygates", DEFAULT_DAY_GATES)
                 }.padding(horizontal = 8.dp, vertical = 6.dp),
             )
@@ -753,9 +785,16 @@ private fun GraphicsBlock(s: Settings, a: Actions, onDrag: (FxDrag?) -> Unit) {
                         val strength = fxStrength(value)
                         a.setFx("dof", strength); a.setFx("motion", strength)
                     }
+                    SettingRow("Tree sway", hint = "Wind in the treetops; off is a little lighter") { OnOff(s.treeSway, a.setTreeSway) }
+                    // What the automatic scaler is doing: so an eased picture on a modest phone reads as intended, not as a fault.
+                    val eased by produceState(false) { while (true) { value = PerfStatus.eased; delay(500) } }
+                    Text(
+                        if (eased) "Auto: eased a little to keep it smooth" else "Auto: full quality",
+                        color = Muted, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp),
+                    )
                     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
                         Text(
-                            "Reset to 0", color = Muted, fontSize = 11.sp,
+                            "Reset", color = Muted, fontSize = 11.sp,
                             modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable {
                                 for (k in listOf("bloom", "tone", "shadows", "shafts", "dof", "motion")) a.setFx(k, FX_NEUTRAL)
                             }.padding(horizontal = 8.dp, vertical = 6.dp),
@@ -767,14 +806,19 @@ private fun GraphicsBlock(s: Settings, a: Actions, onDrag: (FxDrag?) -> Unit) {
     }
 }
 
-/** The centre (0) is Medium = FX_NEUTRAL (1 x); -100 is Low (FX_MIN, 0.5 x) and +100 is High (FX_MAX, 1.5 x). */
-private fun fxStrength(offset: Float): Float {
+/**
+ * The centre (0) is Medium = FX_NEUTRAL (1 x); +100 is High (FX_MAX, 1.5 x). Downwards the strength falls with the square of the distance to
+ * the end (-50 is a quarter), and -100 is exactly 0: the effect is off, and its passes are not run at all.
+ */
+internal fun fxStrength(offset: Float): Float {
     val o = offset.coerceIn(-100f, 100f) / 100f
-    return FX_NEUTRAL + o * (if (o < 0f) FX_NEUTRAL - FX_MIN else FX_MAX - FX_NEUTRAL)
+    if (o < 0f) return FX_MIN + (FX_NEUTRAL - FX_MIN) * (1f + o) * (1f + o)
+    return FX_NEUTRAL + o * (FX_MAX - FX_NEUTRAL)
 }
-private fun fxOffset(first: Float, second: Float): Float {
-    val d = (first + second) * .5f - FX_NEUTRAL
-    return (d / (if (d < 0f) FX_NEUTRAL - FX_MIN else FX_MAX - FX_NEUTRAL) * 100f).coerceIn(-100f, 100f)
+internal fun fxOffset(first: Float, second: Float): Float {
+    val m = (first + second) * .5f
+    if (m < FX_NEUTRAL) return ((kotlin.math.sqrt(((m - FX_MIN) / (FX_NEUTRAL - FX_MIN)).coerceAtLeast(0f)) - 1f) * 100f).coerceIn(-100f, 0f)
+    return ((m - FX_NEUTRAL) / (FX_MAX - FX_NEUTRAL) * 100f).coerceIn(0f, 100f)
 }
 /** The ends and the centre pull the thumb in, so Low, Medium and High are easy to hit. */
 private fun fxSnap(raw: Float): Float = when {
@@ -784,7 +828,7 @@ private fun fxSnap(raw: Float): Float = when {
     else -> raw
 }
 private fun fxWord(v: Float): String = when {
-    v <= -99f -> "Low"
+    v <= -99f -> "Off"
     v >= 99f -> "High"
     v.toInt() == 0 -> "Medium"
     v > 0f -> "+${v.toInt()}%"
