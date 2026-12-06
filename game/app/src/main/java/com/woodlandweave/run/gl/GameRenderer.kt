@@ -1225,6 +1225,16 @@ class GameRenderer(private val context: Context, private val engine: GameEngine)
     }
 
     private fun orbColor(t: PowerUpType) = when (t) { PowerUpType.FREEZER -> Palette.freezer; PowerUpType.GHOST -> Palette.ghost; PowerUpType.SHOCKWAVE -> Palette.shock; PowerUpType.BOOST -> Palette.boost }
+    /**
+     * Reads every orb colour once a frame, drawn or not. The colours are read live (GameStudio sees a number as live only if the game reads it every frame;
+     * otherwise a change restarts the view): the ripple and Follow colours would be read only while that very orb is on screen, so a colour dragged in the
+     * studio would restart the preview again and again.
+     */
+    private var orbColourSum = 0f
+    private fun touchOrbColours() {
+        orbColourSum = Palette.freezer[0] + Palette.ghost[0] + Palette.shock[0] + Palette.boost[0] + Palette.followOrb[0] +
+            Palette.freezerVeil[0] + Palette.ghostVeil[0] + Palette.shockVeil[0] + Palette.boostVeil[0] + Palette.followVeil[0]
+    }
     /** The colour of the ripples inside an orb's glass: one for each power-up (and Palette.followVeil for the Follow orb). */
     private fun orbVeil(t: PowerUpType) = when (t) { PowerUpType.FREEZER -> Palette.freezerVeil; PowerUpType.GHOST -> Palette.ghostVeil; PowerUpType.SHOCKWAVE -> Palette.shockVeil; PowerUpType.BOOST -> Palette.boostVeil }
 
@@ -1233,6 +1243,7 @@ class GameRenderer(private val context: Context, private val engine: GameEngine)
      * The relics (spore spiral, fairy ring) are drawn by drawRelics; the lantern and the gate frames are not drawn.
      */
     private fun drawLandmarks(s: Simulation, e: GameEngine) {
+        touchOrbColours()
         val flow = Visuals.OrbSphere.ON && Visuals.OrbSphere.FLOW && orbProg != 0
         if (flow && Gallery.shows("orbs")) drawFlowOrbs(e)
         if (Visuals.OrbSphere.ON && !flow) for (o in e.orbs) {
