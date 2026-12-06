@@ -141,7 +141,8 @@ private val RULES: List<Rule> = listOf(
     r("festive", "Palette.kt", "Palette", "snow|xmasFog|xmasSky|bulbs|lamp|green|purple|lavender|lemon"),
     r("daygates", "Palette.kt", "Palette", "portal"),
     r("holes", "Palette.kt", "Palette", "ember|pursuer|blood"),
-    r("orbs", "Palette.kt", "Palette", "freezer|ghost|shock|boost|ghostGlow"),
+    r("orbs", "Palette.kt", "Palette", "freezer|ghost|shock|boost|ghostGlow|freezerVeil|ghostVeil|shockVeil|boostVeil"),
+    r("follow", "Palette.kt", "Palette", "followOrb|followVeil"),
     r("relics", "Palette.kt", "Palette", "secret|fairy|spiralTrio|odd"),
     r("sprites", "Palette.kt"),
     // SkyLight, ShadowMap, TiltSensor

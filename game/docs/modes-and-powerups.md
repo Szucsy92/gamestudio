@@ -34,3 +34,22 @@
 * Where: the existing full-screen effect pass (`Shaders.postFs`, uniform `uBoostFx`, set in `PostFx`): no extra pass, no extra texture. Per pixel, while the effect is on: a length, a smoothstep and a few multiplications; the edge gets the existing blur and colour-split taps (so its cost is that of a hit's glitch, only at the edge); while it is off the whole block is skipped by one condition. At the edge the glitch adds 1.6 x the edge weight and the blur 0.14 x: it is the very glitch of a tree hit (the purple/green colour split, a hit's peak is 1.8), only at the edge and held for the 5 s (first 1.0 and a circle of 0.30-0.62, which was not visible enough; now 1.6 and 0.20-0.50). There is no wave or slide of the picture (one was tried in between and dropped: the normal glitch has none). The first version (0.32 and 0.05) was too faint on the dark forest: a colour split needs contrast to show.
 * Developer settings: "Boost screen effect" (0-200 %, default 100; `Tuning.boostFx`, `DevTuning.boostFx`, kept as `dev_boostfx`; "Reset to default" sets it back): 0 switches it off, 200 doubles it.
 * Tests: `BoostFxTest` (the envelope: only for the Boost orb, 0 at the ends, 1 after 0.4 s, rising; and the shader has the uniform, the circle and the skip). Estimates, not compiled or run here: the strength (1.6 / 0.14) and the circle (0.20-0.50) are what to tune by eye.
+
+
+## Colours of the orbs: the glass and the inner ripples (6 Dec)
+
+Every orb has two colours, both in `Palette`, and both can be tuned in GameStudio (Gömbök / Követő):
+
+| Orb | Glass (and halo, light) | Inner ripples |
+|---|---|---|
+| Freezer | `freezer` | `freezerVeil` |
+| Ghost | `ghost` | `ghostVeil` |
+| Shockwave | `shock` | `shockVeil` |
+| Boost | `boost` | `boostVeil` |
+| Follow orb | `followOrb` | `followVeil` |
+
+- The ripples (the thin veils that flow inside the glass, `Shaders.ORB_FS`) used to be one fixed neon lemon for all the orbs: they now take `uVeil`, set per orb
+  in `GameRenderer.drawFlowOrbs` (`orbVeil`). The default of every ripple colour is that same lemon (`0xeaff61`), so nothing looks different until a colour is changed.
+  Where the ripples are dense they still go to white.
+- The Follow orb's colour was the gate/black-hole `ember`; it has its own `followOrb` now (same default, `0xff2a1a`), used for its glass, its halo and the light it
+  throws. While it is caught and slid apart, the two halves use the Ghost and the Shockwave orb's colours and ripples.

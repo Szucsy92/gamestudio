@@ -44,6 +44,8 @@
 - [x] Tömör felső sáv (egy sor) és kisebb gombok
 - [x] Elemek külön megnézése: rétegek (talaj, törzs, lomb, gömbök, kapuk, ereklyék, napkapu, fekete lyuk, fénycsoportok), "Megnyitott elem" mód
 - [x] Beépített játék frissítve (woodland-weave-run, 2026-12-05): a stúdió kampói mind illeszkednek
+- [x] Beépített játék frissítve (woodland-weave-run, 2026-12-06): Követő gömb – átfutás a törzseken csak a kéregben, "menekülő" (soft) mód
+- [x] Minden gömbnek állítható a színe és a belső fodrozódásának színe (Fagyasztó, Szellem, Lökéshullám, Gyorsító, Követő): `Palette.*Veil`, `uVeil` az `ORB_FS`-ben; Gömbök / Követő fül, színsorok
 - [x] Xmas mód kapcsoló a felső sávban (a játék karácsonyi kinézete be/ki, megjegyezve)
 - [ ] Első CI-futás ellenőrzése a beépített játékkal
 - [ ] Törlés a játék-nézetben (elem, alkatrész, érték): a törlőmotor (src/studio/code/*, removals.ts) portja, előnézet újraépítéssel

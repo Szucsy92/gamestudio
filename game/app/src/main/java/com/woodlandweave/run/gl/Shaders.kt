@@ -593,7 +593,7 @@ void main() {
     val ORB_FS = """#version 300 es
 precision highp float;
 in vec3 vW; in vec3 vC; in float vR;
-uniform vec3 uColor, uCam, uFog;
+uniform vec3 uColor, uVeil, uCam, uFog;   // uColor: the glass; uVeil: the ripples inside it (one pair per orb, see Palette)
 uniform float uT, uSteps, uGlow, uAlpha, uFade, uFogNear, uFogFar, uEncode;
 out vec4 o;
 vec3 linearToSrgb(vec3 c) {
@@ -639,8 +639,8 @@ void main() {
   }
   acc = clamp(acc / n * 3.2, 0.0, 1.0);
   float fr = pow(1.0 - abs(dot(nrm, -rd)), 2.5);
-  // The ribbons: neon lemon-yellow where they are thin, going to white where they are dense.
-  vec3 veilCol = mix(vec3(0.82, 1.0, 0.12), vec3(1.0), smoothstep(0.25, 0.9, acc));
+  // The ribbons: the orb's ripple colour (uVeil, neon lemon-yellow by default) where they are thin, going to white where they are dense.
+  vec3 veilCol = mix(uVeil, vec3(1.0), smoothstep(0.25, 0.9, acc));
   // The glass is filled with a richer, more saturated version of the orb's colour; the fill dims where a ribbon crosses it,
   // and the ribbons themselves stay bright (a little tinted), so the flow reads clearly against the colour.
   vec3 base = clamp(mix(vec3(dot(uColor, vec3(0.299, 0.587, 0.114))), uColor, 1.45), 0.0, 1.0);

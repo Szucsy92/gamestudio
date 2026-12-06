@@ -112,6 +112,7 @@ export const LABELS: Record<string, [string, string?]> = {
   fog: ["Köd (éjjel)"], moon: ["Holdfény"], lamp: ["Fejlámpa / lámpás"], green: ["Zöld fény (gyűrű)"], purple: ["Lila"], lavender: ["Levendula"], lemon: ["Citrom"],
   trunk: ["Fatörzs"], ground: ["Talaj"], crown: ["Lombkorona"], rock: ["Kő"], plant: ["Növények"], pollen: ["Pollen"], pollenWarm: ["Meleg pollen"], pollenDay: ["Nappali pollen"],
   ember: ["Parázs (kapu izzás)"], pursuer: ["Üldöző (kapu hártya)"], blood: ["Vér"], freezer: ["Fagyasztó power-up"], ghost: ["Szellem power-up"], shock: ["Lökéshullám power-up"],
+  freezerVeil: ["Fagyasztó gömb fodrozódása"], ghostVeil: ["Szellem gömb fodrozódása"], shockVeil: ["Lökéshullám gömb fodrozódása"], boostVeil: ["Gyorsító gömb fodrozódása"], followOrb: ["Követő gömb színe"], followVeil: ["Követő gömb fodrozódása"],
   secret: ["Titkos fény"], dayFog: ["Nappali köd"], daySky: ["Nappali ég"], dayFogLight: ["Nappali köd (világos)"], daySkyLight: ["Nappali ég (világos)"], dayMoon: ["Nappali hold"],
   ghostGlow: ["Szellem ragyogás"], sunDawn: ["Napfény hajnalban"], sunDay: ["Napfény délben"], sunDusk: ["Napfény alkonyatkor"],
 };
