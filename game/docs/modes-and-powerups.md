@@ -53,3 +53,5 @@ Every orb has two colours, both in `Palette`, and both can be tuned in GameStudi
   Where the ripples are dense they still go to white.
 - The Follow orb's colour was the gate/black-hole `ember`; it has its own `followOrb` now (same default, `0xff2a1a`), used for its glass, its halo and the light it
   throws. While it is caught and slid apart, the two halves use the Ghost and the Shockwave orb's colours and ripples.
+- A ripple colour can be as dark as black: a dark colour does not go to white where the ripples are dense and it absorbs light (the glass darkens and turns more opaque
+  there), so black ripples show as black bands. A bright colour (the lemon default) looks exactly as before.
